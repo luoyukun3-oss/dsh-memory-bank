@@ -28,7 +28,7 @@ export function formatDegenerateReport(dg) {
   const deg = dg.hits.filter((h) => h.kind !== 'interrupted');
   const itr = dg.hits.length - deg.length;
   if (!deg.length && !itr) {
-    return [`⑤ 推理退化消息：✅ 最近 ${dg.scanned} 个会话文件 / ${dg.messages} 条消息中 0 条${cur}`, slopeLine(dg), fragLine(dg), stallLine(dg), guardLine(dg.guard, guardScope(dg))];
+    return [`⑤ 推理退化消息：✅ 最近 ${dg.scanned} 个会话文件 / ${dg.messages} 条消息中 0 条${cur}`, slopeLine(dg), fragLine(dg), stallLine(dg), guardLine(dg.guard, guardScope(dg)), processLine(dg)];
   }
   const out = deg.length ? [`⑤ ⚠️ 推理退化 ${deg.length} 条（只有思考、无正文无工具，预算全烧在思考上 —— 见 faults「只有思考没有输出」）${cur}:`] : [`⑤ 推理退化消息：✅ 0 条${cur}`];
   for (const h of deg.slice(0, 6)) {
@@ -41,7 +41,34 @@ export function formatDegenerateReport(dg) {
   out.push(fragLine(dg));
   out.push(stallLine(dg));
   out.push(guardLine(dg.guard, guardScope(dg)));
+  out.push(processLine(dg));
   return out;
+}
+
+/**
+ * 「过程退化」那一行（2026-11-21 新增）—— 判据、阈值与实跑标定见 `bank/process-degen-detect.mjs`
+ * 与 `bank/process-degen-seq.mjs`（单步 vs 序列按域拆开，原因见后者头注释）。
+ *
+ * 为什么单开一行：上面每条判据各只看**一种**形态，而主人 2026-11-21 定的口径是
+ * 「**只要在过程就是退化**，你似乎认为坡底才是退化」。这里的四类**都不影响"最后交付了"** ——
+ * 标签泄漏（思考贴进正文）、思考链突然消失且不恢复、同一目标安静地反复绕、完全不思考却写长正文。
+ * ⇒ 任何拿「任务完成 / 判 completed / 出错 0」做豁免的判据都会漏掉它们（我第一版就是这么漏的）。
+ * ⚠️ 所以这一行即使全绿也不代表"没事"：它只覆盖**最近 48 小时、最多 4 个会话文件**（见 DEGEN_MAX_FILES）。
+ * @param {ReturnType<typeof auditDegenerate>} dg
+ * @returns {string}
+ */
+function processLine(dg) {
+  const p = dg.process;
+  if (!p || !p.sessions) return '   ↳ 过程退化判据（标签泄漏 / 思考链断点 / 同一目标反复绕 / 无思考步）：✅ 未触发';
+  const parts = [];
+  if (p.leak) parts.push(`标签泄漏 ${p.leak} 步`);
+  if (p.knee) parts.push(`思考链断点 ${p.knee} 处`);
+  if (p.reGoal) parts.push(`同一目标反复绕 ${p.reGoal} 处`);
+  if (p.noThink) parts.push(`无思考步 ${p.noThink} 步`);
+  const w = p.worst;
+  const where = w ? `；最重 ${String(w.session || '').replace(/^session-/, '').slice(0, 8)} 判 ${w.grade}（思考率 ${Math.round((w.thinkRate || 0) * 100)}%）` : '';
+  return `   ↳ ⚠️ 过程退化 ${p.sessions} 个会话（L3 ${p.byGrade.L3} / L2 ${p.byGrade.L2} / L1 ${p.byGrade.L1}）｜${parts.join('、')}${where}`
+    + ' —— **这些会话往往都"正常交付了"**，别拿结果给它们开绿灯';
 }
 
 /**

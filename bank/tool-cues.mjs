@@ -124,6 +124,10 @@ export function hasTrigger(text, trigger) {
  *   · 扩展名（`.7z`/`.zip`）—— 见文件头约束 ③。
  * `triggers`（纯词）给误报率已经够低的词直接用。
  *
+ * ⚠️ 2026-11-21 修：patterns 命中时**报告实际匹配到的文本**，不再用占位符「相关操作」。
+ *    实测线上连着出现两条「你刚提到「相关操作」」—— 读的人根本不知道指的是哪个词，
+ *    提示等于没说。超过 16 字（如整句「先给这个文件做个备份」）就退回 `label`。
+ *
  * @param {{triggers?:string[], patterns?:string[], label?:string}} entry
  * @param {string} plain 已剥代码块的文本
  * @returns {{trigger:string}|null}
@@ -131,7 +135,10 @@ export function hasTrigger(text, trigger) {
 function findTrigger(entry, plain) {
   for (const re of entry.patterns || []) {
     try {
-      if (new RegExp(re).test(plain)) return { trigger: entry.label || '相关操作' }
+      const m = new RegExp(re).exec(plain)
+      if (!m) continue
+      const hit = String(m[0] || '').trim()
+      return { trigger: hit && hit.length <= 16 ? hit : (entry.label || '相关操作') }
     } catch { /* 正则写错就跳过这条，不打断其它条目 */ }
   }
   for (const w of entry.triggers || []) {

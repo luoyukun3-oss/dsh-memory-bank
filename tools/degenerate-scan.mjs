@@ -22,30 +22,17 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
+// 解压复用 bank 的单一实现（2026-11-21 对拍验证：本地版与 bank 版在 60/60 个会话文件上输出完全一致，
+// 0 差异 ⇒ 没有理由维持两份；多帧 zstd 的帧边界逻辑以后只在一个地方修）。
+import { decompressAll, transcriptHomes } from '../bank/core-transcript.mjs';
 
-const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
-function decompressAll(buffer) {
-  const marks = [];
-  let i = buffer.indexOf(MAGIC);
-  while (i !== -1) { marks.push(i); i = buffer.indexOf(MAGIC, i + 4); }
-  if (!marks.length) return zlib.zstdDecompressSync(buffer);
-  const parts = [];
-  let pos = 0;
-  while (pos < marks.length) {
-    const end = pos + 1 < marks.length ? marks[pos + 1] : buffer.length;
-    try { parts.push(zlib.zstdDecompressSync(buffer.subarray(marks[pos], end))); pos++; continue; } catch {}
-    let k = pos + 1, ok = false;
-    while (k < marks.length) {
-      const e2 = k + 1 < marks.length ? marks[k + 1] : buffer.length;
-      try { parts.push(zlib.zstdDecompressSync(buffer.subarray(marks[pos], e2))); pos = k + 1; ok = true; break; } catch { k++; }
-    }
-    if (!ok) break;
-  }
-  return Buffer.concat(parts);
-}
 const local = (ms) => (ms ? new Date(ms + 8 * 3600 * 1000).toISOString().replace('T', ' ').slice(5, 19) : '-');
-const ROOT = path.join(process.env.APPDATA, 'dsh-desktop', 'harness', 'sessions');
+
+// ⚠️ 2026-11-21 修 bug：原来硬编码只扫 `%APPDATA%\dsh-desktop\harness\sessions`（旧壳，最后写入 2026-10-24），
+// 而现役根是 `C:\Users\<user>\.dsh\sessions`（最后写入 2026-11-21）⇒ 该工具**静默漏掉了近一个月全部会话**，
+// 报出的「6 个会话 / 95 次退化」是严重低估。改用 transcriptHomes()（与 bank/degenerate-audit.mjs 同源，
+// 此前两个工具的扫描口径已经漂移）。同时下面会打印实际扫到的根，让"静默漏扫"以后一眼可见。
+const ROOTS = transcriptHomes().map((h) => path.join(h, 'sessions')).filter((d) => fs.existsSync(d));
 
 function walk(dir, acc = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -106,8 +93,18 @@ function scanSession(file) {
 
 const detail = process.argv.includes('--detail');
 const withLog = process.argv.includes('--log');
+// 先把「实际扫到哪些根、各几个文件」打出来 —— 这次 bug 的本质是**静默**只扫一个根，
+// 光修根不改这一点，下次再静默漏扫依然没人看得见。任何扫描器都该自报覆盖范围。
+const files = [];
+for (const root of ROOTS) {
+  const found = walk(root);
+  console.log(`扫描根 ${root} ⇒ ${found.length} 个会话文件`);
+  files.push(...found);
+}
+if (!ROOTS.length) console.log('⚠️ 一个会话根都没找到（检查 DSH_HOME / APPDATA / USERPROFILE）');
+console.log(`合计 ${files.length} 个文件\n`);
 const rows = [];
-for (const f of walk(ROOT)) {
+for (const f of files) {
   const r = scanSession(f);
   if (r) rows.push(r);
 }

@@ -74,6 +74,7 @@
     "tools/undo_tidy.mjs": 200,
     "tools/degenerate-scan.mjs": 200,
     "bank/guard-degen-detect.mjs": 200,
+    "bank/process-degen-detect.mjs": 200,
     "bank/cue.mjs": 250,
     "bank/cue-render.mjs": 200,
     "bank/mood.mjs": 270,
@@ -165,7 +166,9 @@
     "bank/frag-metrics.mjs": 200,
     "bank/assoc-edges.mjs": 200,
     "bank/index-status.mjs": 200,
-    "tools/page-toc-kinds.mjs": 200
+    "tools/page-toc-kinds.mjs": 200,
+    "bank/process-degen-seq.mjs": 200,
+    "bank/process-degen-fullscan.mjs": 200
   },
   "_history_note": "历史校准记录（「为什么某个文件的预算是这个数」）在**本地**的 budgets-history.md 里（2026-11-08 从本文件搬出，64KB→4KB）。它属开发日志、含个人历史，**不随仓库分发**；本文件只装**当前生效的预算表**，读它的是 bank/bank.mjs 的 checkLineBudgets()。"
 }

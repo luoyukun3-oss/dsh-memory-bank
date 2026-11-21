@@ -13,45 +13,61 @@
       ],
       "note": "⚠️ 不用裸词「备份」：全库命中 2949 步、抽样误报 50%（多是「备份都在」「今天新增备份 0 个」这类汇报）。patterns 实测把命中砍 72.2%、纯聊天绝对量降 80.6%、纯度升 6.2 点（calib2 §3）。「做个备份」已删：仅 5 步、纯聊天 40%、0 次接 git。",
       "prompt": "· 用法：重要文件交给 git 管 —— 不是仓库先 `git init`，再 `git -C <目录> add -A` 和 `commit -m \"...\"`；`_dsh_memory` 那两个仓库直接跑 `node E:\\2\\_dsh_memory\\bank\\git-autosave.mjs` 自动收口。",
-      "caution": "⚠️ 历史惯例其实是 cp 到 `_bak/`（全库 29.4% 的「备份」后续就是这个，真调 git 只 3.5%）—— **git 是主人 2026-11-21 新定的路径**，别再退回堆 .bak。实测 `E:\\2` 根目录还不是仓库。"
+      "caution": "⚠️ 历史惯例其实是 cp 到 `_bak/`（全库 29.4% 的「备份」后续就是这个，真调 git 只 3.5%）—— **git 是主人 2026-11-21 新定的路径**，别再退回堆 .bak。实测 `E:\\2` 根目录还不是仓库。",
+      "label": "备份"
     },
     {
       "id": "7z",
       "name": "7-Zip 24.09",
-      "triggers": ["解压", "压缩包"],
+      "triggers": [
+        "解压",
+        "压缩包"
+      ],
       "patterns": [
         "\\.7z(?![A-Za-z0-9])",
         "(?:打|解)开?.{0,6}\\.zip(?![A-Za-z0-9])"
       ],
       "note": "⚠️ `.7z` 不能当 triggers 用 —— hasTrigger 的 ASCII 边界检查落在 `.` 的**前一个字符**，而扩展名前面永远是文件名，实测 `app-64.7z`/`解压 a.7z` 全 false、全库只命中 18 步。改 pattern `\\.7z(?![A-Za-z0-9])` 后 45 步 / 纯聊天 4.4% / 后 3 步真跑 7z 64.4%（全表信噪比最高，calib2 §4.1）。",
       "prompt": "· 用法：`& 'E:\\7-Zip\\7z.exe' x <压缩包> -o<目录>` 解压；`a <输出.zip> <文件>` 压缩（pwsh 调 exe 要带 `&` 和引号）。",
-      "caution": "⚠️ `7z` **不在 PATH**（实测 `where 7z` exit=1），必须写全路径。`打包`/`rar`/`tar.gz` 已按标定删掉（误报 67%/50%/83%，多指 Electron 打包和代码库）。"
+      "caution": "⚠️ `7z` **不在 PATH**（实测 `where 7z` exit=1），必须写全路径。`打包`/`rar`/`tar.gz` 已按标定删掉（误报 67%/50%/83%，多指 Electron 打包和代码库）。",
+      "label": "压缩包"
     },
     {
       "id": "ffmpeg",
       "name": "ffmpeg（本机有两份）",
-      "triggers": ["ffmpeg"],
+      "triggers": [
+        "ffmpeg"
+      ],
       "prompt": "· 用法：`E:\\2\\tools\\ffmpeg\\bin\\ffmpeg.exe`（2018 构建）+ 同目录 `ffprobe.exe`（2023）这一对最省心；另有 `E:\\GamePP\\PCBenchmark\\ffmpeg.exe`（4.4.git）。",
       "caution": "⚠️ ffmpeg/ffprobe **都不在 PATH**，且两份**版本代差很大** —— 遇到编解码怪问题先 `-version` 确认用的是哪一份。"
     },
     {
       "id": "office",
       "name": "Office 库（本机缺 openpyxl/docx/pptx）",
-      "triggers": ["xlsx", "docx", "pptx"],
+      "triggers": [
+        "xlsx",
+        "docx",
+        "pptx"
+      ],
       "prompt": "· 实测：Python 3.12.9 里 `openpyxl`、`python-docx`、`python-pptx` **全都没有**（ModuleNotFoundError）；`PIL 12.3.0`、`pandas 3.0.6` 有。本机另有 WPS 接管了 .docx/.xlsx 关联。",
-      "caution": "⚠️ 别直接写 `import openpyxl` 就开跑 —— 先 `pip install` 或改走 WPS。`pip` 在 `E:\\develop\\Python\\Scripts\\pip.exe`。"
+      "caution": "⚠️ 别直接写 `import openpyxl` 就开跑 —— 先 `pip install` 或改走 WPS。`pip` 在 `E:\\develop\\Python\\Scripts\\pip.exe`。",
+      "label": "Office 文件"
     },
     {
       "id": "download",
       "name": "下载（Invoke-WebRequest / curl.exe）",
-      "triggers": ["下载"],
+      "triggers": [
+        "下载"
+      ],
       "prompt": "· 用法：`Invoke-WebRequest -Uri <url> -OutFile <路径>`；`curl.exe` 也在（8.13.0）。长任务用后台 job，别占主线程；分片/进度条走 `E:\\2\\tools\\dl-segmented.py`。",
       "caution": "⚠️ FlClash 的 fake-ip（198.18.x）会让 `web_fetch` 报 `non-public IP` 直接拒收 —— 那种情况改走 pwsh 的 `Invoke-WebRequest`。"
     },
     {
       "id": "pnpm",
       "name": "pnpm（必须用 .cmd）",
-      "triggers": ["pnpm"],
+      "triggers": [
+        "pnpm"
+      ],
       "prompt": "· 用法：`E:\\2\\_nodebin\\pnpm.cmd`（12.15.0）。",
       "caution": "⚠️ 直接敲 `pnpm` 会解析到 `pnpm.ps1`，被执行策略拦下（「禁止运行脚本」）；同目录那个无扩展名的 `pnpm` 是 `#!/bin/sh`，Windows 跑不了。"
     }
@@ -59,25 +75,39 @@
   "memories": [
     {
       "id": "degen",
-      "triggers": ["推理退化", "退化判据", "空转"],
+      "triggers": [
+        "推理退化",
+        "退化判据",
+        "空转"
+      ],
       "brief": "推理退化的四类判据已经做完，别再从头挖：`bank/frag-detect.mjs`（碎片）、`bank/slope-detect.mjs`（斜坡，拐点用 `kneeOf`）、`tools/degenerate-scan.mjs`（EMPTY_RESPONSE）、`bank/guard-degen-detect.mjs`（guard 拦下的那类，不写 assistant/message）。判据是「有 usage + 只出 reasoning + 完成判 EMPTY_RESPONSE」，**不是** outputTokens==reasoningTokens（多家中转没这字段）。",
       "where": "pages/lessons.md H 节 2026-10-12、pages/faults.md「只有思考没有输出」"
     },
     {
       "id": "stream-break",
-      "triggers": ["流中断", "断流"],
+      "triggers": [
+        "流中断",
+        "断流"
+      ],
       "brief": "「你没动静」必须先分类：**看这条消息有没有 usage** —— 有 usage 且只出 reasoning = 推理退化（必须换会话）；无 usage = 流中断（换会话没用，是外部切断）；usage 全 0 = 上游硬拒（换会话有用）。三类处方相反，别搞混。",
       "where": "pages/faults.md「真·断流不重试」「INVALID_REQUEST」两条"
     },
     {
       "id": "inject-mech",
-      "triggers": ["注入预算", "注入超限"],
+      "triggers": [
+        "注入预算",
+        "注入超限"
+      ],
       "brief": "开场注入有硬预算：`bootstrap.mjs` 的 `SEG_BUDGET` 总计 8000 字、待办段 1200 字、**超限从尾部整条切**。新待办要插到「## 进行中」节首（`cli remember` 只追加到页尾 ⇒ 第一个被切）。改完必须 `cli preview` 验证。⚠️ 注入文本禁用 `clip()`，用 `cutText()` 按行截断。",
       "where": "pages/lessons.md E 节 2026-09-29"
     },
     {
       "id": "spawn-vs-sync",
-      "triggers": ["落后几步", "spawn", "注入跟上"],
+      "triggers": [
+        "落后几步",
+        "spawn",
+        "注入跟上"
+      ],
       "brief": "判据要快就别 spawn：实测 spawn 一个 node 判一次 p50 **101.7ms**，同进程同步判 **0.005ms/次**（差 2 万倍），慢的是进程启动不是查数据 ⇒ 纯文本匹配类判据放事件回调里同步跑。落地 `bank/quick-cue.mjs`（快）+ `bank/hooks/cot-watch.mjs`（慢），两套分槽 `quickSlots`/`cotSlots`。",
       "where": "pages/procedures.md 2026-11-21「判据要快就别 spawn」"
     }

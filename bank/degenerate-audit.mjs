@@ -31,9 +31,12 @@ import { auditSlope } from './slope-detect.mjs';
 import { auditFragment } from './frag-detect.mjs';
 import { DEGEN_MAX_FILES, DEGEN_WINDOW_H } from './config-keys.mjs';
 import { detectGuardDegenerate, guardLine } from './guard-degen-detect.mjs';
+import { detectProcessDegen } from './process-degen-detect.mjs';
 
 const MAX_FILES = DEGEN_MAX_FILES;    // 值见 config-keys.mjs（单一真相源）
 const WINDOW_H = DEGEN_WINDOW_H;      // 同上；改动前先看 sweep 的耗时
+/** 等级序号：数字越小越严重。见 process-degen-detect.mjs 的分级定义（L3 坡底/断链、L2 空转/泄漏、L1 无思考步）。 */
+const GRADE_RANK = { L3: 0, L2: 1, L1: 2 };
 
 /**
  * 扫描本仓库最近的会话日志，找出「只有 reasoning、无可见正文且无工具调用」的消息。
@@ -58,6 +61,7 @@ export function auditDegenerate(cwd, { maxFiles = MAX_FILES, windowH = WINDOW_H 
   const slopeBy = new Map();   // 每个会话一条「复读斜坡」序列（2026-09-22 新增，见 slope-detect.mjs）
   const fragBy = new Map();    // 每个会话一条「碎片复读」序列（2026-10-08 新增，见 frag-detect.mjs）
   const guardTotal = { count: 0, hits: [], providers: '' };   // 每个 guard 拦下的退化（2026-10-12 新增）
+  const pdBy = new Map();      // 每个会话的「过程退化」多信号结果（2026-11-21 新增，见 process-degen-detect.mjs）
   for (const [fi, f] of files.entries()) {
     let text;
     try { text = decompressAll(fs.readFileSync(f.file)).toString('utf8'); } catch { continue; }
@@ -104,6 +108,13 @@ export function auditDegenerate(cwd, { maxFiles = MAX_FILES, windowH = WINDOW_H 
     slopeBy.set(fi, { session: f.dirName, ...auditSlope(recsOfFile) });
     // 碎片复读（2026-10-08 新增）：坡面里**不含元指令**的那一类 —— 上个会话正是这种（「写」×93）。
     fragBy.set(fi, { session: f.dirName, ...auditFragment(recsOfFile) });
+    // 过程退化（2026-11-21 新增）：上面几条各自只看**一种**形态，而主人当天定的口径是
+    // 「只要在过程就是退化」⇒ 把「有产出但过程已烂」的三型（标签泄漏 / 思考链消失拐点 /
+    // 同一目标反复绕）与无思考步一起收进同一份报告。判据与标定全在 process-degen-detect.mjs。
+    const pd = detectProcessDegen(recsOfFile);
+    if (pd.grade) {
+      pdBy.set(fi, { session: f.dirName, thinkRate: pd.thinkRate, steps: pd.steps, grade: pd.grade, signals: pd.signals });
+    }
     const gd = detectGuardDegenerate(recsOfFile);   // 第四类，见文件头（不写 assistant/message）
     if (gd.count) {
       guardTotal.count += gd.count;
@@ -124,6 +135,20 @@ export function auditDegenerate(cwd, { maxFiles = MAX_FILES, windowH = WINDOW_H 
     .filter((s) => s.count)
     .sort((a, b) => b.count - a.count)
     .map((s) => ({ ...s, hits: s.hits.map((h) => ({ ...h, session: s.session })) }));
+  // 汇总过程退化：把每个会话的五型信号加总，并按等级分桶（等级定义见 process-degen-detect.mjs）
+  const pdList = [...pdBy.values()];
+  const pdSum = (k) => pdList.reduce((n, s) => n + (s.signals[k]?.count || 0), 0);
+  const process_ = {
+    sessions: pdList.length,
+    byGrade: { L3: pdList.filter((s) => s.grade === 'L3').length,
+      L2: pdList.filter((s) => s.grade === 'L2').length,
+      L1: pdList.filter((s) => s.grade === 'L1').length },
+    leak: pdSum('leak'), knee: pdSum('knee'), reGoal: pdSum('reGoal'), noThink: pdSum('noThink'),
+    // ⚠️ 等级排序必须按语义（L3 最重），不能用 localeCompare —— 字典序里 "L2" < "L3"，
+    // 会把 L2 当成最重的（2026-11-21 实际踩到：报了「最重 … 判 L2」而场上有 L3）。
+    worst: [...pdList].sort((a, b) => (GRADE_RANK[a.grade] ?? 9) - (GRADE_RANK[b.grade] ?? 9))[0] || null,
+    list: pdList,
+  };
   return {
     ok: true, scanned: files.length, messages, hits,
     stall: { sessions: runs.length, fireCount: fires.length, fires },
@@ -131,6 +156,7 @@ export function auditDegenerate(cwd, { maxFiles = MAX_FILES, windowH = WINDOW_H 
     fragment: { sessions: frags.length, count: frags.reduce((n, s) => n + s.count, 0), groups: frags },
     current: { label: curLabel, ctx: curCtx },
     guard: guardTotal,
+    process: process_,
   };
 }
 

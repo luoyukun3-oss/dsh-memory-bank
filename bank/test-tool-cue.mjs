@@ -58,6 +58,16 @@ ok(matchToolCues('准备备份一下配置').some((h) => h.id === 'git'), '「�
 ok(matchToolCues('今天新增备份 0 个').length === 0, '「新增备份 0 个」纯汇报 → 不命中');
 ok(matchToolCues('备份都在 _bak 目录').length === 0, '「备份都在」→ 不命中');
 
+console.log('\n[6b] ★触发词要能读懂：不许出现占位符「相关操作」');
+const t1 = matchToolCues('先给这个文件做个备份')[0];
+ok(t1 && t1.trigger !== '相关操作', `git 的 trigger 是实际词「${t1?.trigger}」（不是占位符）`);
+const t2 = matchToolCues('这个 app-64.7z 打不开')[0];
+ok(t2 && t2.trigger === '.7z', `7z 的 trigger 是「${t2?.trigger}」（扩展名原样）`);
+// ⚠️ 「超长命中退回 label」那条分支当前词表**触发不到**（git 的 pattern 最多 11 字、
+//    7z 的最多 12 字，都 < 16）⇒ 属防御性代码，没有真测试。这里只留说明，
+//    绝不写 ok(true) 冒充覆盖（2026-11-21：第一版本就写了假断言，被自己抓出来撕掉）。
+console.log('  · 说明：超长退回 label 的分支当前无真覆盖（防御性代码），不造假断言');
+
 console.log('\n[7] ★往事接通（主人：之前做过的事也可以注入）');
 const m1 = matchMemories('我发现这是推理退化');
 ok(m1.length === 1 && m1[0].id === 'degen', '「推理退化」→ degen 往事');

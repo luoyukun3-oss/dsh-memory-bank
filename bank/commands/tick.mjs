@@ -35,6 +35,9 @@ import { autoLogEvent } from '../ev-autolog.mjs';   // 每轮自动记一条事�
 import { finishTickLog, logLastTick, writeTickLog } from '../tick-log.mjs';   // ⑨ 每段状态落盘 `state/tick-last.json`（2026-11-08）：崩了也能查上轮卡在哪段
 // ⑩ 周期维护（备份轮转 + 图谱刷新）+ 旧版记忆库：逻辑与节流都在 tick-maintain.mjs（2026-11-09 按域拆出）
 import { runLegacyRefresh, runMaintain } from './tick-maintain.mjs';
+// ⑫ 全库过程退化慢速通道（2026-11-21 主人拍板方案③）：sweep ⑤ 只扫近 48h / 最多 4 个文件
+//    （要快），历史退化故意看不见 ⇒ 这里每天补一次全库。判据全在 process-degen-*.mjs。
+import { fullScanProcessDegen, formatFullScan } from '../process-degen-fullscan.mjs';
 // ⑧ 联想收件箱：2026-11-21 按域拆出（决策型逻辑 70 行，别塞回主函数）
 import { runDreamInbox } from './tick-dream.mjs';
 // ⑪ 自动提交（2026-11-21 主人令「以后改文件用 git 管」）：替代手工 `xxx.md.bak-时间戳`
@@ -43,6 +46,11 @@ import { autoSaveBoth } from '../git-autosave.mjs';
 /** sweep（体检）的最小间隔：默认 55 分钟 —— tick 每 30 分钟一次，55 让它「隔一次跑一次」。
  *  为什么不是 60：计划任务的触发时刻会漂几秒（实测 :16:05 / :16:07），60 会把「刚好 59 分」判成跳过。 */
 const SWEEP_EVERY_MIN = 55;
+
+/** 全库过程退化扫描的最小间隔（小时）：默认 20 —— 每天一次，留 4 小时余量防「刚好差几分钟」误跳过。
+ *  为什么它不是 55 分钟：全库实测约 21 秒（417 个文件解压 + 判定），是 sweep 那个 48h/4 文件版本的上百倍，
+ *  跟着 tick 每 30 分钟跑会把 tick 拖成分钟级。 */
+const PROCESS_SCAN_EVERY_H = 20;
 
 const stampFile = (dir, name) => path.join(dir, 'state', name);
 
@@ -107,6 +115,19 @@ export function runTickCommand({ opt, dir, cwd, log }) {
     try { writeJson(stampFile(dir, 'sweep-stamp.json'), { at: Date.now(), dupes: (r.dupes || []).length }); } catch { /* 写不了就下次重跑，不影响正确性 */ }
     return r;
   }) || { skipped: true });
+  // ⑤b 全库过程退化（2026-11-21 主人选的方案③）：sweep 只看近 48h / 最多 4 个文件，这里每天补一次全库。
+  //     跳过要返回 skipped:true；**只有真跑过才写 stamp**（失败的那次不算，下次照常重试，同 sweep 的做法）。
+  const rp2 = quick ? { skipped: true, reason: 'quick' } : (step('procdet', () => {
+    const st = readJson(stampFile(dir, 'process-degen-stamp.json'), {});
+    const ageH = st.at ? (Date.now() - Number(st.at)) / 3600000 : Infinity;
+    if (!opt('force-procdet') && ageH < PROCESS_SCAN_EVERY_H) return { skipped: true, reason: Math.round(ageH) + ' 小时前刚跑过' };
+    const r = fullScanProcessDegen();
+    try {
+      writeJson(stampFile(dir, 'process-degen-full.json'), r);
+      writeJson(stampFile(dir, 'process-degen-stamp.json'), { at: Date.now(), bad: r.byGrade.L3 + r.byGrade.L2 + r.byGrade.L1 });
+    } catch { /* 写不了就下次重跑，不影响正确性 */ }
+    return r;
+  }) || { skipped: true, reason: '本段失败' });
   // ⑥ 主干同步（2026-09-21 用户拍板：tick 常驻报告，漂移不再等「有人想起跑 sync」）
   const r5 = quick ? { ok: true, drift: 0 } : (step('sync', () => syncFromMemory(dir, { apply: false })) || { ok: false, drift: 0 });
   // ⑦ 目录刷新（todos.md 一变，顶部 TOC 的行号就会漂）
@@ -132,6 +153,7 @@ export function runTickCommand({ opt, dir, cwd, log }) {
     + (r3.skipped ? '' : '｜整理：归档已完成 ' + r3.moved + ' 条、剩未完成 ' + r3.open + ' 条')
     + (rp.removed ? '｜清 live：' + rp.removed + ' 个过期会话状态' : '')
     + '｜' + sweepNote
+    + '｜' + formatFullScan(rp2)
     + '｜主干同步：' + (r5.ok ? (r5.drift ? '⚠️ ' + r5.drift + ' 处不一致（跑 sync 看详情）' : '一致') : '（找不到 MEMORY.md）')
     + (r6.note || '')
     + (rm.note || ''));
