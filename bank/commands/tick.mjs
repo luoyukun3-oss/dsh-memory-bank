@@ -27,17 +27,16 @@ import { fileURLToPath } from 'node:url';
 // ⚠️ 依赖方向照 cli.mjs 原样：**聚合层 bank.mjs 只提供通用能力**，dream / handoff / day-split
 //   这三个域模块各自直连 —— 它们没被 bank.mjs re-export（2026-10-23 第一次写时栽在这：
 //   `does not provide an export named 'findDreamPairs'`，因为那份清单只覆盖 core/search/bank 自身）。
-import { day, ingest, readJson, reflect, sweepRepo, syncFromMemory, tidyRepo, writeJson } from '../bank.mjs';
+import { ingest, readJson, reflect, sweepRepo, syncFromMemory, tidyRepo, writeJson } from '../bank.mjs';
 import { pruneLive } from '../live.mjs';   // ④b 清过期会话状态（2026-10-29：原实现是死代码，从无调用点）
 import { writeHandoff } from '../handoff.mjs';
-import { findDreamPairs, formatDreamReport } from '../dream.mjs';
-import { ingestCandidates } from '../dream-inbox.mjs';
-import { writeDaySplit } from './day-split.mjs';
 import { tickEnergy } from '../mood.mjs';   // 每轮收尾的能量微调（2026-10-26）
 import { autoLogEvent } from '../ev-autolog.mjs';   // 每轮自动记一条事件（2026-10-26）
 import { finishTickLog, logLastTick, writeTickLog } from '../tick-log.mjs';   // ⑨ 每段状态落盘 `state/tick-last.json`（2026-11-08）：崩了也能查上轮卡在哪段
 // ⑩ 周期维护（备份轮转 + 图谱刷新）+ 旧版记忆库：逻辑与节流都在 tick-maintain.mjs（2026-11-09 按域拆出）
 import { runLegacyRefresh, runMaintain } from './tick-maintain.mjs';
+// ⑧ 联想收件箱：2026-11-21 按域拆出（决策型逻辑 70 行，别塞回主函数）
+import { runDreamInbox } from './tick-dream.mjs';
 
 /** sweep（体检）的最小间隔：默认 55 分钟 —— tick 每 30 分钟一次，55 让它「隔一次跑一次」。
  *  为什么不是 60：计划任务的触发时刻会漂几秒（实测 :16:05 / :16:07），60 会把「刚好 59 分」判成跳过。 */
@@ -136,33 +135,9 @@ export function runTickCommand({ opt, dir, cwd, log }) {
     + (rm.note || ''));
 
   // ⑧ 联想收件箱（2026-10-18 用户拍板方案 A：收件箱 + 定时拉子代理审批）
-  // quick 模式跳过：做梦/收件箱/按天页都是「每天一次」尺度的事，每轮跑纯属浪费。
-  // ⚠️ 2026-11-01 用户令「改成实时链接 + 定时全库扫描」—— 修「收件箱好几天不进新」的根因：
-  //   实测（11-01）默认档 farList 恒 0：1046 组原始对 → 枢纽页/索引条目过滤后 kept=40
-  //   → 这 40 组**全部** dayGap ∈ {0,2}（同日/相邻）⇒ 默认档一组不进，收件箱自 10-18 起只剩 1 条。
-  //   ⇒ 改成吃 near 档（= kept 全集），但**只把高重叠的送进收件箱**（INBOX_MIN_OVERLAP），
-  //     否则 40 组低价值同日对会重演 10-18「61 组全判 no」那场。报告仍打印全量，便于人眼看池子。
-  const INBOX_MIN_OVERLAP = 0.4;
-  if (!opt('no-dream') && !quick) {
-    const dr = step('dream', () => findDreamPairs(dir, { limit: Number.MAX_SAFE_INTEGER, near: true }));
-    if (dr) {
-      for (const line of formatDreamReport({ ...dr, candidates: dr.candidates.slice(0, 20) })) log(line);
-      // 门槛只在**入箱**这一步生效，不动报告（报告要能看到被门槛挡掉的池子大小）
-      const high = (dr.candidates || []).filter((c) => (c.overlap ?? 0) >= INBOX_MIN_OVERLAP);
-      const drInbox = { ...dr, candidates: high };
-      const di = step('inbox', () => ingestCandidates(dir, drInbox)) || { pending: 0 };
-      if (dr.candidates && dr.candidates.length) {
-        log('⑧ 入箱门槛：overlap >= ' + INBOX_MIN_OVERLAP + ' ⇒ ' + high.length + '/' + dr.candidates.length + ' 组进收件箱');
-      }
-      // 按天索引页（2026-10-18）：每天自动生成/覆盖当天那页
-      step('day-split', () => { writeDaySplit(dir, day(), log); return {}; });
-      if (di.pending) {
-        log('⑧ 联想收件箱：待审 ' + di.pending + ' 条（新增 ' + di.added + '、刷新 ' + di.refreshed
-          + (di.dropped ? '、降级 ' + di.dropped : '') + (di.killed ? '、已否决跳过 ' + di.killed : '') + '）'
-          + '｜→ `cli dream-inbox list`｜文件 ' + path.join(dir, 'dream-inbox.md'));
-      }
-    }
-  }
+  //    逻辑、四道门槛、三段修正史全在 commands/tick-dream.mjs（2026-11-21 按域拆出：
+  //    本函数曾 215/210 顶破可读性护栏，而 ⑧ 是唯一「决策型」段落，职责独立）。
+  runDreamInbox({ dir, log, step, opt, quick });
 
   // 分段耗时（2026-10-23）+ ⑨ 落一份 done:true 的终稿（2026-11-08，渲染与落盘都在 tick-log.mjs）
   finishTickLog(dir, { at: t0, quick, steps: marks }, log);

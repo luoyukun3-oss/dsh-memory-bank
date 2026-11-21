@@ -104,4 +104,17 @@ if (!hasLocal) {
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败` + (skip ? ` / ${skip} 跳过（无本地银行）` : ''));
-if (fail > 0) process.exit(1);
+// ⚠️ 2026-11-21 修（这是个吃掉了整个测试体系的坑，别改回去）：
+//   原写法 `if (fail > 0) process.exit(1);` —— 本文件是 `test.mjs` **最后一行**声明的静态 import，
+//   而 ESM 规定**所有静态 import 都在模块体之前求值**。于是只要 TOC 有一条过期，
+//   这里就会在 test.mjs 主体执行前把整个进程杀掉 ⇒ `node test.mjs` 只剩本文件与另外两个
+//   自执行模块的输出（44 行 / 36 通过），**主体 700+ 条断言一条都没跑**，
+//   看起来却像"小规模全绿"。实测排查这个假象花了半个多小时。
+//   ⇒ 只设 exitCode、不杀进程；test.mjs 的汇总行用 `fail || process.exitCode` 把这个失败保留下来。
+if (fail > 0) {
+  process.exitCode = 1;
+  // ⚠️ 2026-11-21 实测：光设 process.exitCode 不够 —— 主体里的 `test-mood-danger.mjs`（2 处）
+  //   和 `test-rel-edit.mjs`（3 处）会把它**重置成 0**，于是跑到 test.mjs 汇总行时已被抹平，
+  //   TOC 过期照样报绿。所以另存一份到 globalThis，由 test.mjs 汇总行一起判断。
+  globalThis.__TOC_FAIL = fail;
+}

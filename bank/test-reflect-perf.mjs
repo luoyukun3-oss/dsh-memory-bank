@@ -107,14 +107,23 @@ export function runReflectPerfTests({ ok }) {
   {
     const T = tmpBank();
     try {
-      const jf = path.join(T, 'journal', '2026-11-09.md');
+      // ⚠️ 日期必须**动态取今天**（2026-11-21 修）：原来写死 '2026-11-09'，
+      //    而下面 reflect(T, { days: 7 }) 只读最近 7 天 —— 过了 11-16 就整段读不到 journal，
+      //    实测输出变成「0 条用户消息 / 最近没有可识别的主题」。
+      //    后果很隐蔽：n==1 那条断言期望「**不**出现」，读不到当然不出现 ⇒ 恒真、空转的假绿；
+      //    而 n==2 那条期望「出现」，于是每天都在红 —— 看着像 reflect 坏了，其实是测试自己的时效 bug。
+      const pad = (n) => String(n).padStart(2, '0');
+      const now = new Date();
+      const dayFile = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const daySlash = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())}`;
+      const jf = path.join(T, 'journal', `${dayFile}.md`);
       // 一条消息 ⇒ 「卡顿」组 n=1
-      fs.writeFileSync(jf, '# 会话流水\n\n## 会话 probe\n\n- **[用户]** 2026/11/09 12:00:00 卡顿得很厉害\n', 'utf8');
+      fs.writeFileSync(jf, `# 会话流水\n\n## 会话 probe\n\n- **[用户]** ${daySlash} 12:00:00 卡顿得很厉害\n`, 'utf8');
       const r1 = reflect(T, { days: 7 });
       const out1 = readText(r1.file);
       ok(!/已记过[^\n]*卡顿/.test(out1), 'n==1 的主题不再出现在「已记过」那行（原先会白搜一次）');
       // 同一条主题做成 n=2 ⇒ 应当照常参与（证明上一句不是空转）
-      fs.writeFileSync(jf, '# 会话流水\n\n## 会话 probe\n\n- **[用户]** 2026/11/09 12:00:00 卡顿得很厉害\n- **[用户]** 2026/11/09 12:05:00 还是卡顿\n', 'utf8');
+      fs.writeFileSync(jf, `# 会话流水\n\n## 会话 probe\n\n- **[用户]** ${daySlash} 12:00:00 卡顿得很厉害\n- **[用户]** ${daySlash} 12:05:00 还是卡顿\n`, 'utf8');
       const r2 = reflect(T, { days: 7 });
       const out2 = readText(r2.file);
       ok(/已记过[^\n]*卡顿/.test(out2), '同一主题 n==2 时照常参与并出现在「已记过」那行（断言非空转）');

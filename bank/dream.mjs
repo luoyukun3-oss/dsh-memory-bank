@@ -157,6 +157,12 @@ export function findDreamPairs(dir, opts = {}) {
   // 独立判出 **88% 属 same-event**（同一件事的多页落点：events 记经过 / lessons 记结论 / faults 记速查）。
   // 这类对用**同一个查询就会同时命中两端**，rel 扩展的 `!got.has()` 去重会把它们全挡掉 ⇒ 建边检索收益≈0。
   // ⇒ 默认只报**隔 3 天以上**（以及取不到日期、保守保留）的；同日/相邻的进 near 档，用 `--near` 另看。
+  // ⚠️ 2026-11-19 补（主人令「修复」收件箱平价问题）：`commands/tick.mjs` 过去用 near 档入箱并注释
+  //   「同日恰恰最该建边」—— 那句**与本文件此处的实测结论相反，已判为错**。实测（直调 search 读 doc id）：
+  //   19:30 那批 4 条候选全部两端同命中、且分列返回第 1/2 位 ⇒ 同日对建边收益为 0。
+  //   但**不能因此改回 far 档**：本库现在的池子里 near=33 / far=2，far 档会重现 2026-11-01 的「空箱」。
+  //   ⇒ 已改为「near 保留但降权（×0.5）+ 排除 inbox.md 端点」，见 tick.mjs 的 NEAR_PENALTY。
+  //   ⇒ 记住分工：**本文件管「报什么」，排序与取舍归入箱方（tick.mjs）**，两处口径必须一致。
   const nearList = kept.filter((c) => c.dayGap !== null && c.dayGap <= 2);
   const farList = kept.filter((c) => c.dayGap === null || c.dayGap > 2);
   // —— 「只看某天之后」档（2026-10-23 用户提议：每日 19:30 扫一遍当天，把今天发生的事连起来）——

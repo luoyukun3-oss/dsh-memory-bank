@@ -107,3 +107,6 @@ desktop.ini
 
 # ---------- 依赖（本项目零依赖，理论上不该出现） ----------
 node_modules/
+
+# 做梦流程的临时产物（verdicts/pending，属运行时数据，不入库）
+_tmp_dream/

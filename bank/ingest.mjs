@@ -116,7 +116,17 @@ export function scoreCandidate(raw) {
 
 export function ingest(dir, { transcript, cwd, full = false } = {}) {
   const meta = readJson(path.join(dir, 'bank.json'), {});
+  // ⚠️ 2026-11-19：`meta.sessions` / `state.offsets` / `state.stamps` 三处**都按"一定有"直接赋值**，
+  //   而 `readJson(p, {})` 的默认值只在**文件不存在**时生效 —— 文件存在但缺字段（被外部写坏、
+  //   旧版本留下、或某次异常写只剩部分字段）时就是 `undefined` ⇒ `Cannot set properties of undefined`。
+  //   实测（2026-11-19 21:1x）：`bank.json` 只剩 `{cwd, lastReflectAt}` 67 字节，
+  //   ingest 直接抛 `Cannot set properties of undefined (setting 'session-...')`，
+  //   而 tick 的 step() 会把异常吞成一行 ⚠️ ⇒ **收件箱静默停摆一整晚**。
+  //   ⇒ 一律在入口补齐结构，别信"文件在就字段齐"。
+  if (!meta.sessions || typeof meta.sessions !== 'object') meta.sessions = {};
   const state = readJson(path.join(dir, 'state.json'), { offsets: {} });
+  if (!state.offsets || typeof state.offsets !== 'object') state.offsets = {};
+  if (!state.stamps || typeof state.stamps !== 'object') state.stamps = {};
   const list = transcript ? [{ file: transcript }] : findTranscripts(cwd || meta.cwd);
   let added = 0;
   let autoPaged = 0;

@@ -368,7 +368,11 @@ runSyncGuardTests({ ok }); runAtomicWriteTests({ ok }); runIndexGuardTests({ ok 
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败` + (skip ? ` / ${skip} 跳过（本环境不适用）` : ''));
 
-process.exitCode = fail ? 1 : 0;
+// ⚠️ 2026-11-21：`|| process.exitCode || globalThis.__TOC_FAIL` 一个都不能省。
+//   末尾 `import './test-toc.mjs'` 是静态 import，会在主体**之前**求值，它的失败只能靠这里收口；
+//   而 process.exitCode 会被 test-mood-danger / test-rel-edit 重置成 0（实测），
+//   所以 test-toc 另外存了一份 globalThis.__TOC_FAIL。
+process.exitCode = (fail || process.exitCode || globalThis.__TOC_FAIL) ? 1 : 0;
 
 // 2026-10-05 事故后补的回归：TOC 注入机制（目录幂等 / 行号一致 / 只出目录+定时 / 无 TOC 回退 / splitItems 遇 --- 不归属条目）
 import './test-toc.mjs';
