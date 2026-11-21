@@ -94,6 +94,7 @@
     "bank/commands/day-split.mjs": 200,
     "bank/commands/tick.mjs": 210,
     "bank/commands/tick-dream.mjs": 200,
+    "bank/git-autosave.mjs": 200,
     "bank/cue-suggest.mjs": 200,
     "bank/factkey.mjs": 200,
     "bank/commands/remember.mjs": 200,

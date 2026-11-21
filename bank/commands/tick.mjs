@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 //   这三个域模块各自直连 —— 它们没被 bank.mjs re-export（2026-10-23 第一次写时栽在这：
 //   `does not provide an export named 'findDreamPairs'`，因为那份清单只覆盖 core/search/bank 自身）。
 import { ingest, readJson, reflect, sweepRepo, syncFromMemory, tidyRepo, writeJson } from '../bank.mjs';
-import { pruneLive } from '../live.mjs';   // ④b 清过期会话状态（2026-10-29：原实现是死代码，从无调用点）
+import { MEM_ROOT, pruneLive } from '../live.mjs';   // MEM_ROOT：git 自动提交要外层仓库根（④b 清过期会话状态）
 import { writeHandoff } from '../handoff.mjs';
 import { tickEnergy } from '../mood.mjs';   // 每轮收尾的能量微调（2026-10-26）
 import { autoLogEvent } from '../ev-autolog.mjs';   // 每轮自动记一条事件（2026-10-26）
@@ -37,6 +37,8 @@ import { finishTickLog, logLastTick, writeTickLog } from '../tick-log.mjs';   //
 import { runLegacyRefresh, runMaintain } from './tick-maintain.mjs';
 // ⑧ 联想收件箱：2026-11-21 按域拆出（决策型逻辑 70 行，别塞回主函数）
 import { runDreamInbox } from './tick-dream.mjs';
+// ⑪ 自动提交（2026-11-21 主人令「以后改文件用 git 管」）：替代手工 `xxx.md.bak-时间戳`
+import { autoSaveBoth } from '../git-autosave.mjs';
 
 /** sweep（体检）的最小间隔：默认 55 分钟 —— tick 每 30 分钟一次，55 让它「隔一次跑一次」。
  *  为什么不是 60：计划任务的触发时刻会漂几秒（实测 :16:05 / :16:07），60 会把「刚好 59 分」判成跳过。 */
@@ -140,6 +142,10 @@ export function runTickCommand({ opt, dir, cwd, log }) {
   runDreamInbox({ dir, log, step, opt, quick });
 
   // 分段耗时（2026-10-23）+ ⑨ 落一份 done:true 的终稿（2026-11-08，渲染与落盘都在 tick-log.mjs）
+  // ⑪ 自动提交（2026-11-21 主人令「以后改文件用 git 管」）：外层代码 + 内层记忆数据有变更就 commit
+  //    **绝不 push**；节流 55 分钟（同 sweep 的思路）。理由与实现见 bank/git-autosave.mjs 头注释。
+  step('git', () => autoSaveBoth({ memDir: MEM_ROOT, log }));
+
   finishTickLog(dir, { at: t0, quick, steps: marks }, log);
 
   // ⑨ 旧版记忆库（异步、不等待）：`--no-legacy` 关掉，节流读 `state/last_run.log` 的 mtime ——
