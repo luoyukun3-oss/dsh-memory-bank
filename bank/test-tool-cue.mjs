@@ -1,10 +1,13 @@
-// Memory Bank · 轮内工具注入 单测（2026-11-21 建）
+// Memory Bank · 轮内注入 单测（2026-11-21 建；同日扩到 v4：扩展名 pattern + 往事接通 + 缓存失效）
 // 跑法：node E:\2\_dsh_memory\bank\test-tool-cue.mjs
-// 覆盖：词边界 / 剥代码块 / 排除已提醒 / 渲染长度 / 端到端 spawn 判据 ④
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasTrigger, matchToolCues, renderToolCue, stripCodeBlocks, CUES_FILE, loadToolCues } from './tool-cues.mjs';
+import {
+  hasTrigger, matchToolCues, matchMemories, matchCues, renderCues, renderToolCue,
+  stripCodeBlocks, loadCues, loadToolCues, loadMemories, clearToolCueCache, CUES_FILE,
+} from './tool-cues.mjs';
 import { quickCue } from './quick-cue.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -19,8 +22,11 @@ function ok(cond, label, extra) {
 
 console.log('\n[1] 词表能读、字段齐全');
 const tools = loadToolCues();
-ok(tools.length >= 2, `词表条数 ${tools.length} ≥ 2`);
-ok(tools.every((t) => t.id && t.name && t.prompt), '每条都有 id/name/prompt');
+const mems = loadMemories();
+ok(tools.length >= 2, `工具条数 ${tools.length} ≥ 2`);
+ok(mems.length >= 1, `往事条数 ${mems.length} ≥ 1`);
+ok(tools.every((t) => t.id && t.name && t.prompt), '每条工具都有 id/name/prompt');
+ok(mems.every((m) => m.id && m.brief && Array.isArray(m.triggers)), '每条往事都有 id/brief/triggers');
 ok(tools.every((t) => !/应该装了|大概|估计/.test(t.prompt + (t.caution || ''))), '没有「应该装了」这类未验证措辞');
 
 console.log('\n[2] ASCII 词边界（防 github/gzip/unzip 误命中）');
@@ -28,7 +34,6 @@ ok(hasTrigger('看看 github 上的项目', 'git') === false, 'github 不命中 
 ok(hasTrigger('用 gzip 压缩', 'zip') === false, 'gzip 不命中 zip');
 ok(hasTrigger('unzip 一下', 'zip') === false, 'unzip 不命中 zip');
 ok(hasTrigger('用 git 提交', 'git') === true, '单独 git 命中');
-ok(hasTrigger('装个 7z', '7z') === true, '7z 命中');
 ok(hasTrigger('这是 17zip 格式', 'zip') === false, '17zip 不命中 zip');
 
 console.log('\n[3] 中文词走子串（「备份文件」正是想提醒的）');
@@ -38,38 +43,80 @@ ok(hasTrigger('把仓库存档', '存档') === true, '存档 命中');
 console.log('\n[4] 剥代码块：代码里出现 = 已经在用了，不再提醒');
 ok(stripCodeBlocks('```\n7z x a.zip\n```').trim() === '', '围栏块被剥掉');
 ok(stripCodeBlocks('执行 `git status`').includes('git') === false, '行内代码被剥掉');
-ok(matchToolCues('```\n7z x a.zip -o out\n```').length === 0, '只在代码块里出现 → 不命中');
 ok(matchToolCues('先解压这个包').length === 1, '正文提到解压 → 命中');
 
-console.log('\n[5] 排除已提醒 + 上限');
-const both = matchToolCues('先备份再解压', { limit: 2 });
-ok(both.length === 2, `limit=2 时两个工具都命中：${both.map((h) => h.id).join(',')}`);
-ok(matchToolCues('先备份再解压').length === 1, '默认只给 1 条（避免注入变噪音）');
-ok(matchToolCues('先备份再解压', { excludeIds: ['git'] }).length === 1, '排除 git 后只剩 1 条');
-ok(matchToolCues('先备份再解压', { limit: 1 }).length === 1, 'limit=1 生效');
+console.log('\n[5] ★扩展名回归：.7z 必须靠 pattern 命中（calib2 实测的坑）');
+ok(hasTrigger('app-64.7z', '.7z') === false, 'hasTrigger 对扩展名本来就坏（记录此坑，防有人改回去）');
+ok(matchToolCues('这个 app-64.7z 打不开').some((h) => h.id === '7z'), 'app-64.7z → 7z 命中（pattern 生效）');
+ok(matchToolCues('解压 a.7z 到临时目录').some((h) => h.id === '7z'), '解压 a.7z → 命中');
+ok(matchToolCues('the.7z 包').some((h) => h.id === '7z'), 'the.7z → 命中');
+ok(matchToolCues('看这个 7z 文件').length === 0, '裸「7z」不再命中（已从 triggers 移走，防误报）');
 
-console.log('\n[6] 渲染文本够短（按默认 1 条算）');
-const txt = renderToolCue(matchToolCues('先备份再解压'));
-ok(txt.includes('工具注入'), '带标题');
-ok(txt.length <= 340, `长度 ${txt.length} ≤ 340（实测 315 + 余量）`);
-ok(!/\n{3,}/.test(txt), '没有连续空行');
+console.log('\n[6] 动作意图 pattern：备份只在「要备份」语境触发');
+ok(matchToolCues('先给这个文件做个备份').some((h) => h.id === 'git'), '「先…备份」→ git 命中');
+ok(matchToolCues('准备备份一下配置').some((h) => h.id === 'git'), '「准备备份一下」→ 命中');
+ok(matchToolCues('今天新增备份 0 个').length === 0, '「新增备份 0 个」纯汇报 → 不命中');
+ok(matchToolCues('备份都在 _bak 目录').length === 0, '「备份都在」→ 不命中');
 
-console.log('\n[7] 快判据 quick-cue.mjs：同步、立刻可用（治「落后几步」）');
+console.log('\n[7] ★往事接通（主人：之前做过的事也可以注入）');
+const m1 = matchMemories('我发现这是推理退化');
+ok(m1.length === 1 && m1[0].id === 'degen', '「推理退化」→ degen 往事');
+ok(/frag-detect/.test(m1[0]?.brief || ''), '往事 brief 带可操作结论（工具名）');
+ok(!!m1[0]?.where, '往事带出处 where');
+const m2 = matchMemories('上次是流中断还是退化');
+ok(m2.length === 1, `「流中断」→ 命中 1 条（实际 ${m2?.map((x) => x.id).join(',') || '无'}）`);
+const m3 = matchMemories('注入预算超了怎么办');
+ok(m3.length === 1 && m3[0].id === 'inject-mech', '「注入预算」→ inject-mech');
+const all = matchCues('推理退化和 7z 都有关系要备份');
+ok(all.tools.length >= 1, 'matchCues 工具优先给出');
+ok(all.ids.length === all.tools.length + all.memories.length, 'ids 汇总正确');
+
+console.log('\n[8] 排除已提醒 + 上限');
+ok(matchCues('先备份再解压', { toolLimit: 2 }).tools.length === 2, 'toolLimit=2 时两工具都命中');
+ok(matchCues('先备份再解压').tools.length === 1, '默认只给 1 条工具（避免注入变噪音）');
+ok(matchCues('先备份再解压', { excludeIds: ['git'] }).tools.every((h) => h.id !== 'git'), '排除 git 后不含 git');
+ok(matchMemories('推理退化', { excludeIds: ['degen'] }).length === 0, '排除 degen 后不再命中');
+
+console.log('\n[9] 渲染文本够短');
+const r1 = renderCues({ tools: matchToolCues('先备份再解压') });
+ok(r1.includes('工具注入'), '工具标题');
+ok(r1.length <= 420, `单工具长度 ${r1.length} ≤ 420`);
+const r2 = renderCues({ memories: matchMemories('推理退化') });
+ok(r2.includes('往事注入'), '往事标题');
+ok(r2.includes('出处'), '往事带出处');
+ok(r2.length <= 500, `单往事长度 ${r2.length} ≤ 500`);
+ok(!/\n{3,}/.test(r1 + r2), '没有连续空行');
+
+console.log('\n[10] 缓存随文件 mtime 失效（改词表不用重启壳子）');
+const before = loadToolCues().length;
+const orig = fs.readFileSync(CUES_FILE, 'utf8');
+try {
+  const obj = JSON.parse(orig);
+  obj.tools.push({ id: '__probe__', name: 'probe', triggers: ['探针词'], prompt: 'x' });
+  fs.writeFileSync(CUES_FILE, JSON.stringify(obj, null, 2), 'utf8');
+  const after = loadToolCues().length;
+  ok(after === before + 1, `改文件后条数 ${before}→${after}（缓存已失效）`);
+  ok(matchToolCues('这是探针词').some((h) => h.id === '__probe__'), '新加的工具词立刻生效');
+} finally {
+  fs.writeFileSync(CUES_FILE, orig, 'utf8');
+  clearToolCueCache();
+}
+ok(loadToolCues().length === before, `还原后条数回到 ${before}`);
+
+console.log('\n[11] 快判据 quick-cue.mjs：同步、立刻可用（治「落后几步」）');
 const q1 = quickCue({ reason: '先给这个文件做个备份吧', text: '' });
 ok(q1 && q1.text.includes('工具注入'), '思考里提备份 → 工具提示');
 ok(q1 && q1.ids.includes('git'), 'ids 含 git');
-const q2 = quickCue({ reason: '', text: '这里有个 github 项目' });
-ok(q2 === null, '只提 github → 不命中');
-const q3 = quickCue({ reason: '', text: '<thinking>想一下</thinking>结论是这样' });
-ok(q3 && q3.ids.includes('cot-tag-leak'), '正文里 <thinking> 标签 → 标签泄漏提醒');
-const q4 = quickCue({ reason: '把压缩包解压到 E:\\tmp', text: '' });
-ok(q4 && q4.ids.includes('7z'), '思考里提解压 → 7z 提示');
-const q5 = quickCue({ reason: '', text: '```\n7z x a.zip\n```' });
-ok(q5 === null, '只在代码块里出现 → 不命中');
-const q6 = quickCue({ reason: '压缩包解压', text: '', }, { usedToolIds: ['7z'] });
-ok(q6 === null, '已提醒过 7z → 不再命中');
+ok(quickCue({ reason: '', text: '这里有个 github 项目' }) === null, '只提 github → 不命中');
+ok(quickCue({ reason: '', text: '<thinking>想一下</thinking>结论' })?.ids.includes('cot-tag-leak'), '正文里 <thinking> → 标签泄漏提醒');
+const q2 = quickCue({ reason: '把压缩包解压到 E:\\tmp', text: '' });
+ok(q2 && q2.ids.includes('7z'), '思考里提解压 → 7z 提示');
+ok(quickCue({ reason: '', text: '```\n7z x a.zip\n```' }) === null, '只在代码块里出现 → 不命中');
+ok(quickCue({ reason: '压缩包解压', text: '' }, { usedToolIds: ['7z'] }) === null, '已提醒过 7z → 不再命中');
+const q3 = quickCue({ reason: '这块是推理退化吗', text: '' });
+ok(q3 && q3.ids.includes('degen'), '思考里提推理退化 → 往事注入');
 
-console.log('\n[8] 慢判据 cot-watch.mjs 不再重复判工具注入（防同一条注入两遍）');
+console.log('\n[12] 慢判据 cot-watch.mjs 不再重复判工具注入（防同一条注入两遍）');
 function runHook(payload) {
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 20000 });
   if (!r.stdout || !r.stdout.trim()) return null;
