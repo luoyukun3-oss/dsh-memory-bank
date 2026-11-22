@@ -95,6 +95,32 @@ export function stripCodeBlocks(text) {
 }
 
 /**
+ * 剥掉中文引号内的内容：「引用」不等于「使用」。
+ *
+ * 2026-11-22 主人问「抑制会不会导致明明出现了关键词却没触发」，做了四种方案的对照实验
+ * （`_scheme_test.mjs`，5 个构造样本）：
+ *   A 元词汇（词表/触发词/误报率…）出现 ≥2 次就抑制 → **漏报 2 条**，而且漏的正是
+ *     「词表要更新、触发词也要改；先备份一下再动手」这种**改注入系统时最需要备份**的句子。
+ *     ⇒ 元词汇抑制是拿「最容易出错时刻的正确提醒」去换「平时的安静」，不划算。
+ *   B 只剥中文引号内的命中 → **零漏报、零噪音**。
+ *     因为「引用 vs 使用」的界线恰好就是引号：
+ *       `patterns（「先/要/准备…备份」）` = 引用正则 → 不该提醒 ✓
+ *       `先备份一下再动手`                = 要执行   → 该提醒   ✓
+ * 所以采 B。⚠️ 只剥中文引号 `「」`/`『』`，**不剥英文 `"` `'`** ——
+ *   英文引号里常是路径/命令（`"E:\\7-Zip\\7z.exe"`），剥了反而丢信息；中文引号语义单一。
+ */
+export function stripQuoted(text) {
+  return String(text || '')
+    .replace(/「[^」]*」/g, ' ')
+    .replace(/『[^』]*』/g, ' ');
+}
+
+/** 匹配前的统一归一化：先剥代码块，再剥中文引号。 */
+function normalize(text) {
+  return stripQuoted(stripCodeBlocks(text));
+}
+
+/**
  * 单个触发词是否命中。
  * ASCII 词（含数字/符号）用「前后不贴 ASCII 字母数字」的边界；中文词直接用子串。
  * ⚠️ 以 `.` 开头的扩展名**不要**走这里（见文件头约束 ③），用 patterns。
@@ -149,7 +175,7 @@ function findTrigger(entry, plain) {
 
 /** 在文本里找命中的工具。 */
 export function matchToolCues(text, { excludeIds = [], limit = MAX_HITS } = {}) {
-  const plain = stripCodeBlocks(text);
+  const plain = normalize(text);
   if (!plain.trim()) return [];
   const skip = new Set((excludeIds || []).map(String));
   const out = [];
@@ -168,7 +194,7 @@ export function matchToolCues(text, { excludeIds = [], limit = MAX_HITS } = {}) 
  * 与工具的差别：往事是**结论**，不是工具路径，所以渲染时带 `where`（出处页）。
  */
 export function matchMemories(text, { excludeIds = [], limit = MAX_MEMORY_HITS } = {}) {
-  const plain = stripCodeBlocks(text);
+  const plain = normalize(text);
   if (!plain.trim()) return [];
   const skip = new Set((excludeIds || []).map(String));
   const out = [];
