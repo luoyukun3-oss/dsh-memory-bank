@@ -35,8 +35,9 @@ import { detectProcessDegen } from './process-degen-detect.mjs';
 
 const MAX_FILES = DEGEN_MAX_FILES;    // 值见 config-keys.mjs（单一真相源）
 const WINDOW_H = DEGEN_WINDOW_H;      // 同上；改动前先看 sweep 的耗时
-/** 等级序号：数字越小越严重。见 process-degen-detect.mjs 的分级定义（L3 坡底/断链、L2 空转/泄漏、L1 无思考步）。 */
-const GRADE_RANK = { L3: 0, L2: 1, L1: 2 };
+/** 等级序号：数字越小越严重。见 process-degen-detect.mjs 的分级定义（L3 坡底/断链、L2 空转/泄漏）。
+ *  ⚠️ 2026-11-21 起没有 L1 了（原来源「无思考步」因把常态当异常而删除），保留该键只为排序健壮。 */
+const GRADE_RANK = { L3: 0, L2: 1 };
 
 /**
  * 扫描本仓库最近的会话日志，找出「只有 reasoning、无可见正文且无工具调用」的消息。
@@ -141,9 +142,8 @@ export function auditDegenerate(cwd, { maxFiles = MAX_FILES, windowH = WINDOW_H 
   const process_ = {
     sessions: pdList.length,
     byGrade: { L3: pdList.filter((s) => s.grade === 'L3').length,
-      L2: pdList.filter((s) => s.grade === 'L2').length,
-      L1: pdList.filter((s) => s.grade === 'L1').length },
-    leak: pdSum('leak'), knee: pdSum('knee'), reGoal: pdSum('reGoal'), noThink: pdSum('noThink'),
+      L2: pdList.filter((s) => s.grade === 'L2').length },
+    leak: pdSum('leak'), knee: pdSum('knee'), reGoal: pdSum('reGoal'),
     // ⚠️ 等级排序必须按语义（L3 最重），不能用 localeCompare —— 字典序里 "L2" < "L3"，
     // 会把 L2 当成最重的（2026-11-21 实际踩到：报了「最重 … 判 L2」而场上有 L3）。
     worst: [...pdList].sort((a, b) => (GRADE_RANK[a.grade] ?? 9) - (GRADE_RANK[b.grade] ?? 9))[0] || null,

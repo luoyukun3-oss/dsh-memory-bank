@@ -58,9 +58,9 @@ function listSessions() {
  */
 export function fullScanProcessDegen(opt = {}) {
   const { roots, files } = listSessions();
-  const sum = { empty: 0, repeat: 0, leak: 0, knee: 0, reGoal: 0, noThink: 0 };
-  const sess = { empty: new Set(), repeat: new Set(), leak: new Set(), knee: new Set(), reGoal: new Set(), noThink: new Set() };
-  const byGrade = { L3: 0, L2: 0, L1: 0 };
+  const sum = { empty: 0, repeat: 0, leak: 0, knee: 0, reGoal: 0 };
+  const sess = { empty: new Set(), repeat: new Set(), leak: new Set(), knee: new Set(), reGoal: new Set() };
+  const byGrade = { L3: 0, L2: 0 };
   const kneeSet = new Set();
   const withGrade = [];
   let errors = 0;
@@ -85,8 +85,8 @@ export function fullScanProcessDegen(opt = {}) {
     if (r.grade) {
       byGrade[r.grade]++;
       withGrade.push({ sid, grade: r.grade, thinkRate: r.thinkRate, steps: r.steps,
-        leak: r.signals.leak.count, knee: r.signals.knee.count,
-        reGoal: r.signals.reGoal.count, noThink: r.signals.noThink.count });
+        empty: r.signals.empty.count, repeat: r.signals.repeat.count,
+        leak: r.signals.leak.count, knee: r.signals.knee.count, reGoal: r.signals.reGoal.count });
     }
   }
 
@@ -112,9 +112,9 @@ export function fullScanProcessDegen(opt = {}) {
 export function formatFullScan(r) {
   if (!r || r.skipped) return '全库过程退化：跳过（' + ((r && r.reason) || '未跑') + '）';
   const g = r.byGrade;
-  const bad = g.L3 + g.L2 + g.L1;
+  const bad = g.L3 + g.L2;
   if (!bad) return `全库过程退化：✅ ${r.sessions} 会话 / ${r.files} 文件，0 可疑`;
-  return `全库过程退化：⚠️ ${bad} 会话（L3 ${g.L3}/L2 ${g.L2}/L1 ${g.L1}）｜`
-    + `泄漏 ${r.signals.leak}、断点 ${r.knees}、绕圈 ${r.signals.reGoal}、无思考 ${r.signals.noThink}`
+  return `全库过程退化：⚠️ ${bad} 会话（L3 ${g.L3}/L2 ${g.L2}）｜`
+    + `空消息 ${r.signals.empty}、复读 ${r.signals.repeat}、泄漏 ${r.signals.leak}、断点 ${r.knees}、绕圈 ${r.signals.reGoal}`
     + (r.errors ? `｜${r.errors} 个文件读坏` : '');
 }

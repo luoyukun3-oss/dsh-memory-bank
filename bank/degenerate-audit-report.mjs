@@ -51,23 +51,26 @@ export function formatDegenerateReport(dg) {
  *
  * 为什么单开一行：上面每条判据各只看**一种**形态，而主人 2026-11-21 定的口径是
  * 「**只要在过程就是退化**，你似乎认为坡底才是退化」。这里的四类**都不影响"最后交付了"** ——
- * 标签泄漏（思考贴进正文）、思考链突然消失且不恢复、同一目标安静地反复绕、完全不思考却写长正文。
+ * 标签泄漏（思考贴进正文）、思考链突然消失且不恢复、同一目标安静地反复绕、以及坡底空消息。
  * ⇒ 任何拿「任务完成 / 判 completed / 出错 0」做豁免的判据都会漏掉它们（我第一版就是这么漏的）。
- * ⚠️ 所以这一行即使全绿也不代表"没事"：它只覆盖**最近 48 小时、最多 4 个会话文件**（见 DEGEN_MAX_FILES）。
+ *
+ * ⚠️ 原先还有一类「无思考步」，2026-11-21 当天**已删除**：实测 1070 步里 71.5% 是纯交付回答、
+ * 28.5% 是带工具的正常干活 ⇒ 它抓的是「没开思考链」这个**常态**，不是异常。删掉后 L1 整档消失。
+ * ⚠️ 这一行即使全绿也不代表"没事"：它只覆盖**最近 48 小时、最多 4 个会话文件**（见 DEGEN_MAX_FILES）；
+ * 全库全时段看 tick 的 procdet 慢速通道（`process-degen-fullscan.mjs`）。
  * @param {ReturnType<typeof auditDegenerate>} dg
  * @returns {string}
  */
 function processLine(dg) {
   const p = dg.process;
-  if (!p || !p.sessions) return '   ↳ 过程退化判据（标签泄漏 / 思考链断点 / 同一目标反复绕 / 无思考步）：✅ 未触发';
+  if (!p || !p.sessions) return '   ↳ 过程退化判据（标签泄漏 / 思考链断点 / 同一目标反复绕）：✅ 未触发';
   const parts = [];
   if (p.leak) parts.push(`标签泄漏 ${p.leak} 步`);
   if (p.knee) parts.push(`思考链断点 ${p.knee} 处`);
   if (p.reGoal) parts.push(`同一目标反复绕 ${p.reGoal} 处`);
-  if (p.noThink) parts.push(`无思考步 ${p.noThink} 步`);
   const w = p.worst;
   const where = w ? `；最重 ${String(w.session || '').replace(/^session-/, '').slice(0, 8)} 判 ${w.grade}（思考率 ${Math.round((w.thinkRate || 0) * 100)}%）` : '';
-  return `   ↳ ⚠️ 过程退化 ${p.sessions} 个会话（L3 ${p.byGrade.L3} / L2 ${p.byGrade.L2} / L1 ${p.byGrade.L1}）｜${parts.join('、')}${where}`
+  return `   ↳ ⚠️ 过程退化 ${p.sessions} 个会话（L3 ${p.byGrade.L3} / L2 ${p.byGrade.L2}）｜${parts.join('、')}${where}`
     + ' —— **这些会话往往都"正常交付了"**，别拿结果给它们开绿灯';
 }
 
