@@ -77,9 +77,12 @@
       "id": "degen",
       "triggers": [
         "推理退化",
-        "退化判据",
-        "空转"
+        "退化判据"
       ],
+      "patterns": [
+        "(?:模型|推理|退化|思考链|思维链|LLM|llm|上下文)[^。\\n]{0,12}空转"
+      ],
+      "note": "⚠️ 裸词「空转」2026-11-23 从 triggers 删掉：中文无词边界、hasTrigger 是纯 includes ⇒「VMware 虚拟机 CPU 空转 200%」也会命中，实测注入过整段无关的退化判据（441 字）。收窄改成 patterns（findTrigger 里 patterns 优先，且 patterns 不中才回落到 triggers ⇒ 裸词不删掉等于没改）。pattern 覆盖「模型/推理/退化/思考链/思维链/LLM/上下文 + 0~12 字内 + 空转」，不跨句号换行。",
       "brief": "推理退化的四类判据已经做完，别再从头挖：`bank/frag-detect.mjs`（碎片）、`bank/slope-detect.mjs`（斜坡，拐点用 `kneeOf`）、`tools/degenerate-scan.mjs`（EMPTY_RESPONSE）、`bank/guard-degen-detect.mjs`（guard 拦下的那类，不写 assistant/message）。判据是「有 usage + 只出 reasoning + 完成判 EMPTY_RESPONSE」，**不是** outputTokens==reasoningTokens（多家中转没这字段）。",
       "where": "pages/lessons.md H 节 2026-10-12、pages/faults.md「只有思考没有输出」"
     },
