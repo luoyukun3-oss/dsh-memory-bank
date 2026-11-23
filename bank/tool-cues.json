@@ -77,12 +77,14 @@
       "id": "degen",
       "triggers": [
         "推理退化",
-        "退化判据"
+        "退化判据",
+        "空转"
       ],
-      "patterns": [
-        "(?:模型|推理|退化|思考链|思维链|LLM|llm|上下文)[^。\\n]{0,12}空转"
+      "excludePatterns": [
+        "(?:VMware|vCPU|CPU|磁盘|iowait|内核|进程|内存|负载|硬盘|网卡|宿主机)[^。\\n]{0,20}空转",
+        "空转[^。\\n]{0,20}(?:VMware|vCPU|CPU|磁盘|iowait|内核|进程|内存|负载|硬盘|网卡|宿主机)"
       ],
-      "note": "⚠️ 裸词「空转」2026-11-23 从 triggers 删掉：中文无词边界、hasTrigger 是纯 includes ⇒「VMware 虚拟机 CPU 空转 200%」也会命中，实测注入过整段无关的退化判据（441 字）。收窄改成 patterns（findTrigger 里 patterns 优先，且 patterns 不中才回落到 triggers ⇒ 裸词不删掉等于没改）。pattern 覆盖「模型/推理/退化/思考链/思维链/LLM/上下文 + 0~12 字内 + 空转」，不跨句号换行。",
+      "note": "⚠️ 2026-11-23 方案反转成「排除词」：裸词「空转」**恢复**进 triggers（默认命中），另加 excludePatterns 把**系统语境**摘出去。为什么废弃上一轮的 patterns 收窄：`(?:模型|推理|退化|思考链|思维链|LLM|上下文)[^。\\n]{0,12}空转` 用 2550 行真实语料回放，degen 命中 27→19，其中 2 条是真漏报（lessons L649「界面上看着完全正常，脑子已经在空转」、L1685「为区分静默执行与空转」）—— 推理语境的「空转」根本不带前缀词。排除词方案的逻辑更对：错的是系统语境这类**少数**，不该让多数真语境陪葬。\n⚠️ 为什么排除要带**邻近窗口**（≤20 字、不跨句号/换行）而不是「全文出现即排除」：实测全文版把 `faults.md` L72 那条**推理退化速查行**也砍了 —— 它根本不含「空转」，是靠「推理退化」命中的，而文中有「内核补丁」三个字。系统词与「空转」必须同句相邻才算系统语境，远处的「内核/进程/内存」不算（DSH 语境里这些词太常见）。\n排除检查在 `findTrigger` 里**优先于** patterns/triggers（见 tool-cues.mjs 的 isExcluded，大小写不敏感）。",
       "brief": "推理退化的四类判据已经做完，别再从头挖：`bank/frag-detect.mjs`（碎片）、`bank/slope-detect.mjs`（斜坡，拐点用 `kneeOf`）、`tools/degenerate-scan.mjs`（EMPTY_RESPONSE）、`bank/guard-degen-detect.mjs`（guard 拦下的那类，不写 assistant/message）。判据是「有 usage + 只出 reasoning + 完成判 EMPTY_RESPONSE」，**不是** outputTokens==reasoningTokens（多家中转没这字段）。",
       "where": "pages/lessons.md H 节 2026-10-12、pages/faults.md「只有思考没有输出」"
     },

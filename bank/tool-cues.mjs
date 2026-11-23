@@ -142,6 +142,24 @@ export function hasTrigger(text, trigger) {
 }
 
 /**
+ * 条目级**排除**：`excludePatterns` 任一命中 ⇒ 整条不生效（2026-11-23 加）。
+ * 给**多义中文词**用：默认命中太宽、收窄前缀又会误杀真命中 ⇒ 反过来「先默认命中，
+ * 只在错误语境里闭嘴」。实例：`空转` —— 推理语境（脑子在空转 / 静默执行与空转）该提醒，
+ * 系统语境（VMware CPU 空转 200% / vCPU 空转烧满）必须沉默。上一轮用「前缀关键词」
+ * 收窄，2550 行真实回放里 degen 命中 27→19，其中 2 条正是真漏报。
+ * 没配 `excludePatterns` 时零开销（`|| []` 空循环）。
+ * @param {{excludePatterns?:string[]}} entry
+ * @param {string} plain 已剥代码块的文本
+ */
+function isExcluded(entry, plain) {
+  for (const re of entry.excludePatterns || []) {
+    // 用 'i'：系统词含 VMware/vCPU/CPU，小写写法也要排除；中文无大小写，不受影响。
+    try { if (new RegExp(re, 'i').test(plain)) return true } catch { /* 正则写错就跳过这条 */ }
+  }
+  return false;
+}
+
+/**
  * 找一条条目命中的触发词。**patterns 优先**。
  *
  * `patterns`（正则）给两种场合用：
@@ -154,11 +172,13 @@ export function hasTrigger(text, trigger) {
  *    实测线上连着出现两条「你刚提到「相关操作」」—— 读的人根本不知道指的是哪个词，
  *    提示等于没说。超过 16 字（如整句「先给这个文件做个备份」）就退回 `label`。
  *
- * @param {{triggers?:string[], patterns?:string[], label?:string}} entry
+ * @param {{triggers?:string[], patterns?:string[], excludePatterns?:string[], label?:string}} entry
  * @param {string} plain 已剥代码块的文本
  * @returns {{trigger:string}|null}
  */
 function findTrigger(entry, plain) {
+  // 排除优先：命中排除词的文本，patterns/triggers 还命中也不提醒（见 isExcluded）。
+  if (isExcluded(entry, plain)) return null
   for (const re of entry.patterns || []) {
     try {
       const m = new RegExp(re).exec(plain)

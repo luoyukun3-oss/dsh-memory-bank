@@ -14,6 +14,19 @@ const MSG_CHARS = 60;         // 每会话记的「最后一句用户话」截�
 const FILES_KEEP = 6;         // 每会话最多记几个刚改过的文件
 const TEXT_BUDGET = 420;      // 注入段字数预算（含标题与来源脚注）
 
+// —— 相关性过滤（2026-11-23）——
+// 旧判据只有「别的会话 30 分钟内有活动」，**没有相关性维度** ⇒ 排查 VMware 时会反复被告知
+// 「别的会话在写考试解析／在改 Python 库」（本会话实测十几次，纯噪音）。下面补的就是这一维。
+// ⚠️ 数据源限制：live/<id>.json **没有 title 字段**，只有 touchLive 写进去的 userMsg（截 60 字、每轮被覆盖成「该会话最后一句用户话」）⇒ 本过滤比的是「别会话最后一句用户话」vs「本轮提问」。想比首条消息得先改 touchLive 的写入，本次不动（改动最小化）。
+// ⚠️ 宁可多显示：算不出相关性（提问太短，如「1」「好」）⇒ **退回旧行为全列**，绝不反向砍。
+const PREAMBLE_RE = /你在\s*windows\s*上工作[^\n]*/gi;   // 工作区 preamble 整行去掉：每个会话都一样 ⇒ 零信息（⚠️ 文本已 toLowerCase，正则必须 i 或不带大写）
+const STOP_EN = new Set(('windows powershell bash dsh harness memory bank agent session prompt hook hooks json mjs node npm true false null the and for with from this that you your not are was were have has had but can will all any one two how what why when which there here then than into out its it is to of in on by as at be do does did or if so we us my me our they them their also more most only just like make made get got use used new').split(' '));
+const STOP_CJK = new Set(('工作 作区 会话 背景 消息 用户 当前 任务 需求 约束 验收 要求 注意 说明 问题 情况 时候 方式 地方 内容 部分 时间 一下 一个 一些 一直 一样 什么 怎么 现在 已经 就是 因为 所以 但是 这样 那样 没有 不是 我们 你们 可以 这个 那个 需要 应该 可能 然后 还是 或者 而且 并且 其实 只是 只有 还有 关于 通过 进行 使用 以及 如果 由于 为了 不要 不能 必须 所有 其他 上面 下面 前面 后面 之前 之后 里面 外面 今天 昨天 明天 刚才 上午 下午 晚上 分钟 小时 每秒 左右 大概 差不多 每个 每次').split(' '));
+const FUNC_CH = new Set('的了是在我你他她它这那就也都还很会要不没个些而并但或如若把被让于吗呢吧啊么哦呀嘛着与和里'.split(''));
+const REL_W_EN = 2;   // 英文/型号/文件名命中记 2 分（vmware、python、retry 这种强信号，一个就够）
+const REL_W_CJK = 1;  // 中文 2-gram 记 1 分（「解析」「文件」太容易撞车）⇒ 攒够 2 分才算相关
+const REL_MIN = 1;    // 相关门槛（A/B 实测后定：只共享一个 2-gram 也要放行）
+
 /** live 目录（root 默认 `_dsh_memory`，可传参以便测试用临时目录）。 */
 function liveDir(root = MEM_ROOT) { return path.join(root, 'live'); }
 
@@ -96,10 +109,37 @@ function tail2(p) {
   return parts.slice(-2).join('/');
 }
 
+/** 关键词集：{ en, cjk }。中文切 2-gram（单字不稳、整句切不动）；英文取 ≥3 字符的词/型号/文件名。 */
+function relTokens(s) {
+  const en = new Set(); const cjk = new Set();
+  const t = String(s || '').toLowerCase().replace(PREAMBLE_RE, ' ');
+  for (const m of t.matchAll(/[a-z0-9][a-z0-9._+-]{2,}/g)) {
+    const w = m[0].replace(/[._+-]+$/, '');
+    if (w.length >= 3 && !STOP_EN.has(w)) en.add(w);
+  }
+  for (const m of t.matchAll(/[\u4e00-\u9fff]+/g)) {
+    const cs = m[0];
+    for (let i = 0; i + 2 <= cs.length; i++) {
+      const g = cs.slice(i, i + 2);
+      if (!STOP_CJK.has(g) && !FUNC_CH.has(g[0]) && !FUNC_CH.has(g[1])) cjk.add(g);
+    }
+  }
+  return { en, cjk };
+}
+
+/** 与给定关键词集的相关度（0 = 无关）。**只按话题算**：`files` 的重叠属于「工作撞车」，明细里已有「·改 path」，别混进判据（否则「都在改 pages」就恒相关）。 */
+function relScore(mine, otherMsg) {
+  const o = relTokens(otherMsg);
+  let sc = 0;
+  for (const w of o.en) if (mine.en.has(w)) sc += REL_W_EN;
+  for (const g of o.cjk) if (mine.cjk.has(g)) sc += REL_W_CJK;
+  return sc;
+}
+
 /**
  * 生成注入段。**没有别的活跃会话时返回空串** —— 只有一个会话在跑时不灌废话。
  * @param root `_dsh_memory` 根
- * @param opts.selfId 当前会话 id（标成「本会话」）；opts.now 便于测试注入固定时刻
+ * @param opts.selfId 当前会话 id（标成「本会话」）；opts.prompt 本轮提问（供相关性过滤，缺省＝退回旧行为）；opts.now 固定时刻便于测试
  */
 export function liveText(root = MEM_ROOT, opts = {}) {
   const now = opts.now ?? Date.now();
@@ -107,7 +147,11 @@ export function liveText(root = MEM_ROOT, opts = {}) {
   const all = readLive(root, opts);
   if (!all.length) return '';
   const fresh = all.filter((o) => now - Number(o.lastSeenAt || 0) <= activeMs);
-  const others = fresh.filter((o) => o.sessionId !== opts.selfId);
+  // 相关性判据只用调用方显式给的 prompt。**不给就一律放行**（session-start 等场景没有「本轮提问」，
+  // 拿自己上一条 userMsg 当提问会拿旧话题去砍新会话 —— 2026-11-23 实测过这个坑，别退回那种兜底）。
+  const mine = relTokens(opts.prompt || '');
+  const canJudge = mine.en.size > 0 || mine.cjk.size >= 2;   // 算不出（「1」「好」这类）⇒ 按旧行为全列
+  const others = fresh.filter((o) => o.sessionId !== opts.selfId && (!canJudge || relScore(mine, o.userMsg) >= REL_MIN));
   // 只有自己一个在动 ⇒ 不注入（保持安静，别每轮都告诉用户「你在跟我说话」）
   if (!others.length) return '';
 
@@ -123,7 +167,8 @@ export function liveText(root = MEM_ROOT, opts = {}) {
   //    **谈不了壳**。旧文案那句「（本机两个壳都看得见彼此）」是照 2026-09-30 的真实场景写的修辞，而
   //    2026-10-04 用户据此以为本机被多开了新壳、甚至说想卸载 —— 实查：进程表只有 1 个 DSH Desktop.exe
   //    （PID 37708，7:54:39 起）、43129 端口只有 1 个监听者。⇒ 措辞＝事实，修辞不能替数据说话。
-  const head = `【别处会话·实时】最近 ${Math.round(activeMs / 60000)} 分钟内另有 ${others.length} 个会话有活动（同一个壳里的其它会话，不是新开的壳）：`;
+  // 措辞跟着过滤走：做了过滤才敢说「相关会话」，没做（canJudge=false）就退回旧文案，别自称相关。
+  const head = `【别处会话·实时】最近 ${Math.round(activeMs / 60000)} 分钟内另有 ${others.length} 个${canJudge ? '相关' : ''}会话有活动（同一个壳里的其它会话，不是新开的壳）：`;
   const foot = '（显示的是各会话最后一次活动的时间，会过期；来源 `_dsh_memory/live/`，只列别的会话）';
   let body = others.map(line).join('\n');
   const room = TEXT_BUDGET - head.length - foot.length - 2;

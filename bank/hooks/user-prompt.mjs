@@ -76,7 +76,9 @@ try {
 
   // 短期实时记忆：更新本会话状态，并取「别的会话在干什么」段（没有别的会话就是空串）
   touchLive(MEM_ROOT, { sessionId: payload.session_id, event: 'UserPromptSubmit', userMsg: payload.prompt });
-  const live = liveText(MEM_ROOT, { selfId: payload.session_id });
+  // 传 prompt：live.mjs 据此只列「与本轮提问有共同关键词」的别处会话（2026-11-23）。
+  // 不传/传空 ⇒ liveText 退回旧行为（全列），所以短消息（「1」「好」）不会把这段整段掐掉。
+  const live = liveText(MEM_ROOT, { selfId: payload.session_id, prompt });
 
   // —— 统一出口：自检**每轮都注入**（不受上面 `length >= 4` 召回门槛限制，短指令也带上）
   const stateNote = readSelfState(payload);

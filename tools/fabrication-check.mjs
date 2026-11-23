@@ -166,7 +166,7 @@ export function detectFacts(text, opts = {}) {
     const unit = m[2];
     const n = Number(num);
     if (Number.isInteger(n) && COMMON_CAPACITIES.has(n)) continue;   // 1 GB / 256 MB 这类常识容量
-    facts.push({ type: 'size', value: `${num} ${unit.toUpperCase()}`, num, unit: unit.toUpperCase(), at, context: clipAround(src, at, m[0].length) });
+    facts.push({ type: 'size', value: `${num} ${m[2]}`, num, unit: unit.toUpperCase(), at, context: clipAround(src, at, m[0].length) });
   }
 
   // ④ 计数类（默认关：正文自数的数字太容易误报，规格没要求；--counts 才开）
@@ -207,8 +207,12 @@ function judgeUrl(f, hay, hayLower) {
 
 /** 版本号判据：完整串；宽松模式允许「同族」（major.minor. 一致）—— 工具结果里常有同族
  *  另一条版本号（26.0.5 之于 26.0.1），那说明这个 major.minor 有出处，只差补丁号。
- *  ⚠️ 这条会漏掉「补丁号写错」，但换来的误报下降很大；事故样本（toolResults 空）不受影响。 */
+ *  ⚠️ 这条会漏掉「补丁号写错」，但换来的误报下降很大；事故样本（toolResults 空）不受影响。
+ *  另外 `1.0.0` / `0.1.0` 这类「默认初始版本」是纯占位口头禅（读了 package.json 也会
+ *  到处写），例外豁免 —— 编造一个 1.0.0 本身没有危害。 */
+const PLACEHOLDER_VERSIONS = new Set(['1.0.0', '0.1.0', '0.0.1']);
 function judgeVersion(f, hay, opts) {
+  if (PLACEHOLDER_VERSIONS.has(f.value)) return { ok: true, how: '初始版本占位值' };
   if (hay.includes(f.value)) return { ok: true, how: '完整串命中' };
   const minor = `${f.parts[0]}.${f.parts[1]}.`;
   if (opts.allowSameMinor !== false && f.parts.length >= 3 && hay.includes(minor)) {
@@ -223,15 +227,62 @@ function judgeBuild(f, hay) {
 }
 
 /** 大小判据：数值串。274.34 对 235.8 → 报（事故原型的错配）；
- *  274.34 对 "274.34MB"（无空格）→ 有据。 */
-function judgeSize(f, hay) {
+ *  274.34 对 "274.34MB"（无空格）→ 有据。
+ *  再降误报：正文里的 MB/GB 常是**我自己从字节数换算出**的派生值（工具只给了
+ *  `225443840` 或 `215.0 MB 一个分区`），所以额外承认三种派生：
+ *  ① 工具结果里有字节数 ≈ 目标（±0.5%，1000/1024 两种进制都试）；
+ *  ② 两个数值之和 ≈ 目标；③ 同量级候选全部之和 ≈ 目标。
+ *  这能救回「户型/硬盘/压缩包」这类自算数字（实测 25 场会话里 size 是最大误报源）。 */
+function judgeSize(f, hay, bank) {
   if (hay.includes(f.num)) return { ok: true, how: '数值命中' };
+  const num = Number(f.num);
+  const unit = f.unit;                                   // 已大写：KB/MB/GB/TB/KIB/MIB/GIB/TIB
+  const pow = { K: 1, M: 2, G: 3, T: 4 }[unit[0]] || 1;   // 只按首字母取量级，避免 GIB/GB 查表漏键
+  const targets = [...new Set([num * 1000 ** pow, num * 1024 ** pow].filter((x) => Number.isFinite(x) && x > 0))];
+  const tol = 0.005;
+  const close = (v, t) => Math.abs(v - t) / Math.max(t, 1) <= tol;
+
+  if (bank && bank.bytes.length) {
+    const one = bank.bytes.find((v) => targets.some((t) => close(v, t)));
+    if (one) return { ok: true, how: `派生自工具结果里的字节数 ${one}` };
+    const top = Math.max(...targets);
+    const near = bank.bytes.filter((v) => v <= top * 1.05);
+    for (const t of targets) {
+      for (let i = 0; i < near.length && i < 60; i++) {
+        for (let j = i + 1; j < near.length && j < 60; j++) {
+          if (close(near[i] + near[j], t)) return { ok: true, how: '派生自两个数值之和' };
+        }
+      }
+      const sum = near.reduce((a, b) => a + b, 0);
+      if (near.length >= 2 && close(sum, t)) return { ok: true, how: '派生自同量级数值合计' };
+    }
+  }
   return { ok: false, reason: `文件大小 ${f.value} 的数值 ${f.num} 在任何工具结果中都找不到` };
 }
 
 function judgeCount(f, hay) {
   if (hay.includes(f.num)) return { ok: true, how: '计数命中' };
   return { ok: false, reason: `计数 ${f.value} 的数值 ${f.num} 在任何工具结果中都找不到` };
+}
+
+/** 把工具结果里所有「可能是字节数/容量」的数值捞出来，供 judgeSize 的派生值豁免用。
+ *  两类：① 带单位的数值（`1.17 GB`、`215.0 MB`）；② 裸大整数（`225443840` 字节数，
+ *  长度 6~13 位，避开时间戳秒/毫秒与普通小计数）。 */
+function buildNumberBank(hay) {
+  const bytes = [];
+  const UNIT = { KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, KIB: 1024, MIB: 1024 ** 2, GIB: 1024 ** 3, TIB: 1024 ** 4 };
+  let m;
+  const reU = /(\d+(?:\.\d+)?)\s?(TiB|TB|GiB|GB|MiB|MB|KiB|KB)\b/gi;
+  while ((m = reU.exec(hay))) {
+    const v = Number(m[1]) * (UNIT[m[2].toUpperCase()] || 1);
+    if (Number.isFinite(v) && v > 0) bytes.push(v);
+  }
+  const reN = /(?<![\d.])(\d{6,13})(?![\d.])/g;
+  while ((m = reN.exec(hay))) {
+    const v = Number(m[1]);
+    if (Number.isFinite(v) && v > 0) bytes.push(v);
+  }
+  return { bytes: bytes.slice(0, 4000) };
 }
 
 /** 通用豁免：这些 URL 天生不该有工具出处（本机 GUI、示例域名）。 */
@@ -245,24 +296,49 @@ function isExemptUrl(f) {
 
 // ---------------------------------------------------------------- 主判定
 
+/** 按类型分派判据。env 里同时带 hay/hayLower/bank —— 强依据与弱依据只换 env。 */
+function judgeFact(f, env, opts) {
+  if (f.type === 'url') return judgeUrl(f, env.hay, env.hayLower);
+  if (f.type === 'version') return judgeVersion(f, env.hay, opts);
+  if (f.type === 'build') return judgeBuild(f, env.hay);
+  if (f.type === 'size') return judgeSize(f, env.hay, env.bank);
+  return judgeCount(f, env.hay);
+}
+
+function makeEnv(text) {
+  const hay = normHaystack(text);
+  return { hay, hayLower: hay.toLowerCase(), bank: buildNumberBank(hay) };
+}
+
 /**
- * 输入 `{ assistantText, toolResults: string[] }`，输出可疑项列表。
+ * 输入 `{ assistantText, toolResults: string[], userText?, contextText? }`，输出可疑项列表。
  * **只提示不阻断**：返回结构里没有任何「允许/禁止」语义，调用方自己决定怎么用。
  *
- * @returns {{ suspicious: Array<{type,value,reason,at?,context?}>, stats: object, exempted: Array }}
+ * 三种依据（降误报的核心，实测口径差 25% → 12% 量级）：
+ *   ① 强依据 = toolResults（本轮工具结果）+ userText（主人本轮/最近的发言）
+ *      —— 有出处就闭嘴；
+ *   ② 弱依据 = contextText（更早的工具结果 / 更早的用户发言）
+ *      —— 只在更早上下文里找得到时**不判硬可疑**，归到 `weak`（很可能是复述旧对话的数据）。
+ *        这里选择「宁可漏报」：正文复述前面聊过的数字不是编造，狂报会让提示彻底没人看。
+ * 可选 `userText` 默认不传（插件侧保持严格）；CLI 会传。
+ *
+ * @returns {{ suspicious: Array<{type,value,reason,at?,context?}>, weak: Array, stats: object, exempted: Array }}
  */
 export function checkFabrication(input = {}, opts = {}) {
   const assistantText = typeof input.assistantText === 'string' ? input.assistantText : '';
   const rawList = Array.isArray(input.toolResults) ? input.toolResults : (input.toolResults == null ? [] : [input.toolResults]);
   const tools = rawList.filter((x) => typeof x === 'string');
-  const hay = normHaystack(tools.join('\n'));
-  const hayLower = hay.toLowerCase();
+  const userText = typeof input.userText === 'string' ? input.userText : '';
+  const contextText = typeof input.contextText === 'string' ? input.contextText : '';
+  const strong = makeEnv([...tools, ...(userText ? [userText] : [])].join('\n'));
+  const weak = contextText ? makeEnv(contextText) : null;
 
   const facts = detectFacts(assistantText, opts);
   const suspicious = [];
+  const weakHits = [];
   const exempted = [];
   const seen = new Set();
-  const stats = { urls: 0, versions: 0, builds: 0, sizes: 0, counts: 0, checked: 0, toolChars: hay.length };
+  const stats = { urls: 0, versions: 0, builds: 0, sizes: 0, counts: 0, checked: 0, toolChars: strong.hay.length, weakChars: weak ? weak.hay.length : 0, withUser: Boolean(userText) };
 
   for (const f of facts) {
     stats.checked++;
@@ -277,14 +353,16 @@ export function checkFabrication(input = {}, opts = {}) {
       if (why) { exempted.push({ type: f.type, value: f.value, reason: why }); continue; }
     }
 
-    let r;
-    if (f.type === 'url') r = judgeUrl(f, hay, hayLower);
-    else if (f.type === 'version') r = judgeVersion(f, hay, opts);
-    else if (f.type === 'build') r = judgeBuild(f, hay);
-    else if (f.type === 'size') r = judgeSize(f, hay);
-    else r = judgeCount(f, hay);
-
+    let r = judgeFact(f, strong, opts);
     if (r.ok) continue;
+    // 强依据缺失 → 看弱依据（更早上下文）。命中就降级为 weak，不判硬可疑
+    if (weak) {
+      const r2 = judgeFact(f, weak, opts);
+      if (r2.ok) {
+        weakHits.push({ type: f.type, value: f.value, reason: `本轮工具结果里没有，但更早的对话/工具结果里有出处（${r2.how}）`, at: f.at, context: f.context });
+        continue;
+      }
+    }
     const key = `${f.type}:${f.value}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -293,8 +371,9 @@ export function checkFabrication(input = {}, opts = {}) {
   }
 
   stats.suspicious = suspicious.length;
+  stats.weak = weakHits.length;
   stats.exempted = exempted.length;
-  return { suspicious, stats, exempted };
+  return { suspicious, weak: weakHits, stats, exempted };
 }
 
 // ---------------------------------------------------------------- CLI：分析会话日志
@@ -305,13 +384,24 @@ export function checkFabrication(input = {}, opts = {}) {
  *  默认 1 = 最严格，宁可误报也不让事故溜走；觉得吵就 --turns 2。 */
 function collectTurns(recs) {
   const map = new Map();
+  const userAtTurnStart = new Map();
+  let lastUser = '';
+  let userAll = '';
   const get = (t) => {
-    if (!map.has(t)) map.set(t, { turn: t, texts: [], toolTexts: [], time: 0 });
+    if (!map.has(t)) map.set(t, { turn: t, texts: [], toolTexts: [], time: 0, userText: '', userAll: '' });
     return map.get(t);
   };
   for (const r of recs) {
     const d = r.data || {};
+    // user/message 的 data 是 {content, source, role, id}，没有 turn 字段 ——
+    // 只能按**记录顺序**认「该 turn 开始时最近的那条用户发言」（实测结构，别猜 turn 号）
+    if (r.type === 'user/message') {
+      const tx = textBlocks(d.content || (d.message && d.message.content));
+      if (tx) { lastUser = tx; userAll += `\n${tx}`; }
+      continue;
+    }
     if (typeof d.turn !== 'number') continue;
+    if (!userAtTurnStart.has(d.turn)) userAtTurnStart.set(d.turn, { lastUser, userAll });
     const e = get(d.turn);
     if (r.time) e.time = Math.max(e.time, r.time);
     if (r.type === 'assistant/message') {
@@ -321,6 +411,11 @@ function collectTurns(recs) {
       const tx = textBlocks(d.message && d.message.content);
       if (tx) e.toolTexts.push(tx);
     }
+  }
+  for (const e of map.values()) {
+    const u = userAtTurnStart.get(e.turn);
+    e.userText = u ? u.lastUser : '';
+    e.userAll = u ? u.userAll : '';
   }
   return [...map.values()].sort((a, b) => a.turn - b.turn);
 }
@@ -337,11 +432,18 @@ function runOnTranscript(file, opt) {
     const t = turns[i];
     const from = Math.max(0, i - (opt.turns - 1));
     const toolResults = turns.slice(from, i + 1).flatMap((x) => x.toolTexts);
+    const earlier = turns.slice(0, from);
+    const contextText = earlier.flatMap((x) => [...x.toolTexts, x.userText]).join('\n');
     const assistantText = t.texts.join('\n\n');
     if (!assistantText.trim()) continue;
     totalBody += assistantText.length;
     totalTool += toolResults.reduce((a, s) => a + s.length, 0);
-    const r = checkFabrication({ assistantText, toolResults }, opt);
+    const r = checkFabrication({
+      assistantText,
+      toolResults,
+      userText: opt.withUser ? t.userText : '',
+      contextText,
+    }, opt);
     rows.push({ turn: t.turn, time: t.time, ...r });
   }
   return { rows, turns: turns.length, totalBody, totalTool };
@@ -354,12 +456,15 @@ function printHelp() {
   node fabrication-check.mjs [日志文件] [选项]
 
 选项：
-  --turns N     依据窗口：把前 N-1 个 turn 的工具结果也算作出处（默认 1 = 只算本 turn）
+  --turns N     强依据窗口：本 turn + 前 N-1 个 turn 的工具结果（默认 2）
+                更早的工具结果/用户发言只作「弱依据」——只在弱依据里找得到的会降级、不判可疑
   --counts      额外检查「N 条 / N 个 / N 行」这类计数（默认关，因为正文自数的数字常误报）
   --all         连没有可疑项的 turn 也打出来
   --json        机器可读输出（供插件/脚本接）
   --list        列出可分析的会话日志（本仓库优先）
   --repo DIR    指定仓库目录去找会话（默认当前目录）
+  --with-user   把该轮之前最近一条用户发言也算作「出处」（默认不算：
+                主人原话确实是出处，但也可能是在复述我上一轮编造的值 —— 那样会把编造洗白）
   --strict-exit 有可疑项时退出码 1（默认恒 0：只提示不阻断）
   --selftest    跑 6 条验收样本
   --help        这一页
@@ -448,8 +553,9 @@ function main() {
   if (args.includes('--selftest')) { runSelftest(); return; }
 
   const opt = {
-    turns: 1,
+    turns: 2,
     counts: args.includes('--counts'),
+    withUser: args.includes('--with-user'),
     allowSameMinor: true,
     maxItems: 40,
     json: args.includes('--json'),
@@ -482,22 +588,24 @@ function main() {
 
   const { rows, turns, totalBody, totalTool } = runOnTranscript(file, opt);
   const all = rows.flatMap((r) => r.suspicious.map((s) => ({ turn: r.turn, time: r.time, ...s })));
+  const allWeak = rows.flatMap((r) => r.weak.map((s) => ({ turn: r.turn, time: r.time, ...s })));
 
   if (opt.json) {
     console.log(JSON.stringify({
       file, turns: rows.length, bodyChars: totalBody, toolChars: totalTool,
       turnsWithSuspicion: rows.filter((r) => r.suspicious.length).length,
       suspicious: all,
+      weak: allWeak,
     }, null, 2));
     if (opt.strictExit && all.length) process.exitCode = 1;
     return;
   }
 
   console.log(`文件：${file}`);
-  console.log(`口径：依据窗口 = 本 turn${opt.turns > 1 ? ` + 前 ${opt.turns - 1} 个 turn` : ''}的 tool/result；只检 assistant 正文${opt.counts ? '（含计数类）' : ''}`);
+  console.log(`口径：强依据 = 本 turn${opt.turns > 1 ? ` + 前 ${opt.turns - 1} 个 turn` : ''}的 tool/result${opt.withUser ? ' + 最近一条用户发言' : ''}；只检 assistant 正文${opt.counts ? '（含计数类）' : ''}`);
   console.log(`扫描：${rows.length} 个含正文的轮次 · 正文 ${totalBody} 字 · 工具结果 ${totalTool} 字`);
   const withAny = rows.filter((r) => r.suspicious.length).length;
-  console.log(`结论：可疑 ${all.length} 项，分布在 ${withAny}/${rows.length} 个轮次\n`);
+  console.log(`结论：可疑 ${all.length} 项，分布在 ${withAny}/${rows.length} 个轮次；另有 ${allWeak.length} 项只能在更早历史里找到出处（不算可疑）\n`);
 
   for (const r of rows) {
     if (!r.suspicious.length && !opt.all) continue;
@@ -508,15 +616,28 @@ function main() {
       console.log(`    → ${s.reason}`);
       if (s.context) console.log(`    上下文：${s.context}`);
     }
+    if (opt.all && r.weak.length) {
+      console.log(`  （降级 ${r.weak.length} 项：只在更早历史里有出处）`);
+      for (const w of r.weak) console.log(`    - [${w.type}] ${w.value}`);
+    }
     if (opt.all && r.exempted.length) console.log(`  （豁免 ${r.exempted.length} 项：${r.exempted.map((e) => e.value).join(', ')}）`);
     console.log('');
   }
 
   if (!all.length) console.log('没发现「有事实、无出处」的项。');
-  else console.log('⚠️ 以上只是「没有出处」，不等于「一定假」——可能来自 system 上下文、用户原话、或更早轮次。见 --turns。');
+  else console.log('⚠️ 以上只是「没有出处」，不等于「一定假」——可能来自 system 上下文、用户原话、或更早轮次。见 --turns / --all。');
   console.log('（本工具只提示、不阻断。需接入插件时 import checkFabrication。）');
 
   if (opt.strictExit && all.length) process.exitCode = 1;
 }
 
-main();
+// ⚠️ 只在**直接运行**时跑 CLI：插件 import 本模块时绝不能再跑一遍 main（实测踩过——
+// 探针 import 后凭空多出一段 CLI 输出，还顺手读了整场会话日志）。
+const isDirectRun = (() => {
+  try {
+    const here = new URL(import.meta.url).href;
+    const argv1 = process.argv[1];
+    return Boolean(argv1) && new URL(`file:///${argv1.replace(/^[/\\]+/, '').replace(/\\/g, '/')}`).href === here;
+  } catch { return false; }
+})();
+if (isDirectRun) main();
