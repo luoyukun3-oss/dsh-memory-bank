@@ -80,11 +80,18 @@
         "退化判据",
         "空转"
       ],
-      "excludePatterns": [
-        "(?:VMware|vCPU|CPU|磁盘|iowait|内核|进程|内存|负载|硬盘|网卡|宿主机)[^。\\n]{0,20}空转",
-        "空转[^。\\n]{0,20}(?:VMware|vCPU|CPU|磁盘|iowait|内核|进程|内存|负载|硬盘|网卡|宿主机)"
+      "excludeAppliesTo": [
+        "空转"
       ],
-      "note": "⚠️ 2026-11-23 方案反转成「排除词」：裸词「空转」**恢复**进 triggers（默认命中），另加 excludePatterns 把**系统语境**摘出去。为什么废弃上一轮的 patterns 收窄：`(?:模型|推理|退化|思考链|思维链|LLM|上下文)[^。\\n]{0,12}空转` 用 2550 行真实语料回放，degen 命中 27→19，其中 2 条是真漏报（lessons L649「界面上看着完全正常，脑子已经在空转」、L1685「为区分静默执行与空转」）—— 推理语境的「空转」根本不带前缀词。排除词方案的逻辑更对：错的是系统语境这类**少数**，不该让多数真语境陪葬。\n⚠️ 为什么排除要带**邻近窗口**（≤20 字、不跨句号/换行）而不是「全文出现即排除」：实测全文版把 `faults.md` L72 那条**推理退化速查行**也砍了 —— 它根本不含「空转」，是靠「推理退化」命中的，而文中有「内核补丁」三个字。系统词与「空转」必须同句相邻才算系统语境，远处的「内核/进程/内存」不算（DSH 语境里这些词太常见）。\n排除检查在 `findTrigger` 里**优先于** patterns/triggers（见 tool-cues.mjs 的 isExcluded，大小写不敏感）。",
+      "excludePatterns": [
+        "(?:VMware|vCPU|CPU|磁盘|iowait|内核|进程|内存|负载|硬盘|网卡|宿主机|注册表|FilterAdministratorToken|EnableLUA|HKLM)[^。\\n，；、]{0,20}空转",
+        "空转[^。\\n，；、]{0,20}(?:VMware|vCPU|CPU|磁盘|iowait|内核|进程|内存|负载|硬盘|网卡|宿主机|注册表|FilterAdministratorToken|EnableLUA|HKLM)",
+        "(?:程序|配置|封装|函数|接口|返回值|调用链)[^。\\n，；、]{0,20}空转",
+        "空转[^。\\n，；、]{0,20}(?:程序|配置|封装|函数|接口|返回值|调用链)",
+        "缺[^。\\n，；、]{0,8}空转",
+        "空转发"
+      ],
+      "note": "⚠️ 2026-11-23 第二轮（修 verifier 抓到的 4 个缺陷）：① 窗口 `[^。\\n，；、]` **不再跨 `，；、`** —— 否则「推理退化了，内核补丁也打了，脑子在空转」里「内核…空转」跨逗号被判系统语境，把真命中排掉；② 排除只作用于 `excludeAppliesTo:[\"空转\"]`，不再整条否掉 —— 「推理退化」「退化判据」是零歧义精确词，不能被「空转」的语境连坐（旧实现 `isExcluded → return null` 正是这个病）；③ 排除判**原文** —— normalize 会剥掉行内代码/代码块，`` 看 `vCPU` 空转 200% `` 里的系统词会被剥没；④ 补两类语境 + 一个词边界：程序/配置组 `程序|配置|封装|函数|接口|返回值|调用链`、注册表组 `注册表|FilterAdministratorToken|EnableLUA|HKLM`、以及 `空转发`（「转发为空」是另一个词，不靠词边界时被「空转」contains 误吃）。\n实测依据（语料 8 行含「空转」）：该命中的只有 lessons L649「脑子已经在空转」、L1685「静默执行与空转」两行；L408「searchDetailed() 也只是空转发」、L761「配置损坏伪装成程序正常但空转」、faults L122「FilterAdministratorToken=1 空转」是程序/注册表语境，靠 ④ 排除；L1450「缺一个就是空转」靠 `缺…空转` 句式规则排除。\n历史：第一轮把「空转」收窄成 patterns `(?:模型|推理|…)[^。\\n]{0,12}空转`，2550 行回放 degen 27→19、误杀 2 条真命中（lessons L649、L1685）⇒ 反转为「默认命中 + 错误语境排除」。",
       "brief": "推理退化的四类判据已经做完，别再从头挖：`bank/frag-detect.mjs`（碎片）、`bank/slope-detect.mjs`（斜坡，拐点用 `kneeOf`）、`tools/degenerate-scan.mjs`（EMPTY_RESPONSE）、`bank/guard-degen-detect.mjs`（guard 拦下的那类，不写 assistant/message）。判据是「有 usage + 只出 reasoning + 完成判 EMPTY_RESPONSE」，**不是** outputTokens==reasoningTokens（多家中转没这字段）。",
       "where": "pages/lessons.md H 节 2026-10-12、pages/faults.md「只有思考没有输出」"
     },

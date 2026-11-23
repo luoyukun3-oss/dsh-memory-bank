@@ -142,21 +142,59 @@ export function hasTrigger(text, trigger) {
 }
 
 /**
- * 条目级**排除**：`excludePatterns` 任一命中 ⇒ 整条不生效（2026-11-23 加）。
- * 给**多义中文词**用：默认命中太宽、收窄前缀又会误杀真命中 ⇒ 反过来「先默认命中，
- * 只在错误语境里闭嘴」。实例：`空转` —— 推理语境（脑子在空转 / 静默执行与空转）该提醒，
- * 系统语境（VMware CPU 空转 200% / vCPU 空转烧满）必须沉默。上一轮用「前缀关键词」
- * 收窄，2550 行真实回放里 degen 命中 27→19，其中 2 条正是真漏报。
- * 没配 `excludePatterns` 时零开销（`|| []` 空循环）。
- * @param {{excludePatterns?:string[]}} entry
- * @param {string} plain 已剥代码块的文本
+ * 排除正则的**预编译缓存**（verifier 实测提速约 6%）。
+ * 以条目对象为键：`loadCues()` 按 json 的 mtime 重建条目 ⇒ 改词表后自动换新缓存，不会吃到旧正则。
+ * 写错的正则直接丢弃（与原来 try/catch 跳过同语义）。
  */
-function isExcluded(entry, plain) {
-  for (const re of entry.excludePatterns || []) {
-    // 用 'i'：系统词含 VMware/vCPU/CPU，小写写法也要排除；中文无大小写，不受影响。
-    try { if (new RegExp(re, 'i').test(plain)) return true } catch { /* 正则写错就跳过这条 */ }
+const EXCLUDE_RE = new WeakMap();
+
+function excludeRegexes(entry) {
+  let list = EXCLUDE_RE.get(entry);
+  if (!list) {
+    list = [];
+    for (const src of entry.excludePatterns || []) {
+      try { list.push(new RegExp(src, 'i')); } catch { /* 正则写错就跳过这条 */ }
+    }
+    EXCLUDE_RE.set(entry, list);
   }
+  return list;
+}
+
+/**
+ * 条目级**排除**：`excludePatterns` 任一命中 ⇒ **指定的触发词**不生效（2026-11-23 加，第二轮修）。
+ * 给**多义中文词**用：默认命中太宽、收窄前缀又会误杀真命中 ⇒ 反过来「先默认命中，
+ * 只在错误语境里闭嘴」。`空转` 的三类错误语境都靠它挡：
+ *   系统语境（`VMware CPU 空转 200%`）、程序语境（`程序正常但空转`）、词边界（`空转发` 是另一个词）。
+ *
+ * ⚠️ 两处 2026-11-23 第二轮实测修正（verifier 抓到的缺陷，**别改回去**）：
+ *   ① **判原文，不判归一化文本**：`normalize()` 会剥掉行内代码与 ``` 代码块，
+ *      于是 `` 看 `vCPU` 空转 200% `` 里的系统词被剥没 ⇒ 排除失效 ⇒ 误命中。
+ *      ⇒ 调用方必须传**原文**（触发词匹配仍用归一化文本，见 findTrigger）。
+ *   ② **只否 `excludeAppliesTo` 列出的词**：degen 配 `["空转"]`。「推理退化」是零歧义精确词，
+ *      不该被「空转」的语境连坐 —— 实测 `推理退化了，内核补丁也打了，脑子在空转`
+ *      曾因文中有「内核」被整条否掉，那是第一轮修「漏报」时**新造出来**的漏报。
+ *
+ * @param {{excludePatterns?:string[]}} entry
+ * @param {string} text **原文**（未归一化）
+ */
+function isExcluded(entry, text) {
+  for (const re of excludeRegexes(entry)) if (re.test(text)) return true;
   return false;
+}
+
+/**
+ * 被排除时该触发词还该不该命中？
+ * 没配 `excludeAppliesTo` ⇒ 排除作用于整条（其它条目保持旧语义）；
+ * 配了 ⇒ 只否掉列出的词，其余触发词照常命中。
+ * @param {{excludeAppliesTo?:string[]}} entry
+ * @param {string} word 触发词
+ * @param {boolean} excluded 该条目是否命中排除词
+ */
+function allowedByExclude(entry, word, excluded) {
+  if (!excluded) return true;
+  const gate = entry.excludeAppliesTo;
+  if (!Array.isArray(gate) || !gate.length) return false;
+  return !gate.includes(word);
 }
 
 /**
@@ -172,23 +210,30 @@ function isExcluded(entry, plain) {
  *    实测线上连着出现两条「你刚提到「相关操作」」—— 读的人根本不知道指的是哪个词，
  *    提示等于没说。超过 16 字（如整句「先给这个文件做个备份」）就退回 `label`。
  *
- * @param {{triggers?:string[], patterns?:string[], excludePatterns?:string[], label?:string}} entry
- * @param {string} plain 已剥代码块的文本
+ * @param {{triggers?:string[], patterns?:string[], excludePatterns?:string[], excludeAppliesTo?:string[], label?:string}} entry
+ * @param {string} plain 已剥代码块的文本（用于触发词匹配）
+ * @param {string} [raw] **原文**（用于排除判断；缺省退回 plain）
  * @returns {{trigger:string}|null}
  */
-function findTrigger(entry, plain) {
-  // 排除优先：命中排除词的文本，patterns/triggers 还命中也不提醒（见 isExcluded）。
-  if (isExcluded(entry, plain)) return null
-  for (const re of entry.patterns || []) {
-    try {
-      const m = new RegExp(re).exec(plain)
-      if (!m) continue
-      const hit = String(m[0] || '').trim()
-      return { trigger: hit && hit.length <= 16 ? hit : (entry.label || '相关操作') }
-    } catch { /* 正则写错就跳过这条，不打断其它条目 */ }
+function findTrigger(entry, plain, raw = plain) {
+  // 排除用原文判（见 isExcluded 注释 ①）。
+  const excluded = isExcluded(entry, raw)
+  // patterns 没有「词级身份」⇒ 整条被排除时跳过，交给下面 triggers 的 gate 判定。
+  if (!excluded) {
+    for (const re of entry.patterns || []) {
+      try {
+        const m = new RegExp(re).exec(plain)
+        if (!m) continue
+        const hit = String(m[0] || '').trim()
+        return { trigger: hit && hit.length <= 16 ? hit : (entry.label || '相关操作') }
+      } catch { /* 正则写错就跳过这条，不打断其它条目 */ }
+    }
   }
   for (const w of entry.triggers || []) {
-    if (hasTrigger(plain, w)) return { trigger: w }
+    if (!hasTrigger(plain, w)) continue
+    // 排除只否掉 excludeAppliesTo 里的词：「推理退化」照常命中（见 isExcluded 注释 ②）。
+    if (!allowedByExclude(entry, w, excluded)) continue
+    return { trigger: w }
   }
   return null
 }
@@ -202,7 +247,8 @@ export function matchToolCues(text, { excludeIds = [], limit = MAX_HITS } = {}) 
   for (const tool of loadCues().tools) {
     if (out.length >= limit) break;
     if (skip.has(tool.id)) continue;
-    const hit = findTrigger(tool, plain);
+    // 第三个参数是**原文**：排除判断要看到反引号/代码块里的系统词（见 isExcluded ①）。
+    const hit = findTrigger(tool, plain, String(text || ''));
     if (!hit) continue;
     out.push({ id: tool.id, name: tool.name, trigger: hit.trigger, prompt: tool.prompt, caution: tool.caution });
   }
@@ -221,7 +267,7 @@ export function matchMemories(text, { excludeIds = [], limit = MAX_MEMORY_HITS }
   for (const mem of loadCues().memories) {
     if (out.length >= limit) break;
     if (skip.has(mem.id)) continue;
-    const hit = findTrigger(mem, plain);
+    const hit = findTrigger(mem, plain, String(text || ''));
     if (!hit) continue;
     out.push({ id: mem.id, trigger: hit.trigger, brief: mem.brief, where: mem.where });
   }
