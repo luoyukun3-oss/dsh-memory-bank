@@ -114,6 +114,32 @@
   #detail .k:first-child{margin-top:0}
   #detail .metas{display:flex;gap:5px;flex-wrap:wrap}
   .tag{font-family:var(--mono);font-size:9px;padding:2px 7px;border-radius:20px;border:1px solid var(--line);color:var(--dim)}
+
+  /* ============ 节点详情弹窗（2026-11-24 新增）============
+     星系视图点节点 → 直接弹这张大卡看详情；想深入再点「进入思维聚焦」，
+     不必像原来那样一上来就被换视图。 */
+  #niMask{position:fixed;inset:0;z-index:28;background:rgba(2,5,10,.62);backdrop-filter:blur(3px)}
+  #nodeinfo{position:fixed;z-index:29;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:min(720px,92vw);max-height:calc(100vh - 110px);display:flex;flex-direction:column;
+    border-radius:16px;background:var(--glass2);border:1px solid var(--line);
+    box-shadow:0 30px 90px rgba(0,0,0,.75)}
+  #nodeinfo .ni-h{position:relative;padding:16px 18px 13px;border-bottom:1px solid var(--line)}
+  #nodeinfo .ni-h h3{margin:0;font-size:16px;line-height:1.45;font-weight:600;padding-right:34px}
+  #nodeinfo .ni-h .id{font-family:var(--mono);font-size:9px;color:var(--dim2);margin-top:6px;letter-spacing:.04em}
+  #nodeinfo .ni-h .x{position:absolute;right:12px;top:12px;background:none;border:0;color:var(--dim);font-size:20px;cursor:pointer;line-height:1}
+  #nodeinfo .ni-b{padding:14px 18px 6px;overflow:auto;font-size:12.5px;line-height:1.9;color:#cfe6f5}
+  #nodeinfo .k{font-family:var(--mono);font-size:8.5px;color:var(--dim2);letter-spacing:.2em;margin:15px 0 6px}
+  #nodeinfo .k:first-child{margin-top:0}
+  #nodeinfo .nifull{white-space:pre-wrap;word-break:break-word;background:rgba(2,8,15,.62);
+    border:1px solid var(--line2);border-radius:10px;padding:10px 12px;max-height:42vh;overflow:auto;
+    font-size:12px;line-height:1.85;color:#bcd8ea}
+  #nodeinfo .metas{display:flex;gap:5px;flex-wrap:wrap}
+  #nodeinfo .rels{display:flex;gap:5px;flex-wrap:wrap}
+  #nodeinfo .ni-a{display:flex;gap:8px;padding:12px 18px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+  #nodeinfo .ni-a button{padding:7px 14px;border-radius:9px;border:1px solid var(--line);
+    background:rgba(56,232,255,.07);color:var(--cy);font-size:12px;cursor:pointer;font-family:var(--sans);transition:.15s}
+  #nodeinfo .ni-a button:hover{background:rgba(56,232,255,.17);border-color:rgba(56,232,255,.42)}
+  #nodeinfo .ni-a #niFocus{background:linear-gradient(160deg,rgba(56,232,255,.26),rgba(56,232,255,.08));border-color:rgba(56,232,255,.5)}
   .tag.am{color:var(--gold);border-color:rgba(255,196,107,.3)}
   .rels{display:flex;gap:5px;flex-wrap:wrap}
   .rel{font-size:10.5px;padding:3px 8px;border-radius:20px;border:1px solid var(--line);color:var(--cy);cursor:pointer;
@@ -486,6 +512,32 @@ window.addEventListener('unhandledrejection', function (e) {
     <button data-act="sum">让 AI 总结</button>
   </div>
 </aside>
+
+<!-- 节点详情弹窗（2026-11-24 新增）：星系视图点节点直接看详情 -->
+<div id="niMask" class="hidden"></div>
+<div id="nodeinfo" class="hud hidden">
+  <div class="ni-h">
+    <span class="badge" id="niBadge">—</span>
+    <h3 id="niTitle">—</h3>
+    <div class="id" id="niId">hub://node/—</div>
+    <button class="x" id="niClose">×</button>
+  </div>
+  <div class="ni-b">
+    <div class="k">摘要 / SUMMARY</div>
+    <div id="niSum">—</div>
+    <div class="k">全文 / FULL TEXT</div>
+    <div id="niFull" class="nifull">—</div>
+    <div class="k">属性 / META</div>
+    <div class="metas" id="niMetas"></div>
+    <div class="k">连接 / RELATED</div>
+    <div class="rels" id="niRels"></div>
+  </div>
+  <div class="ni-a">
+    <button id="niFocus">进入思维聚焦 →</button>
+    <button id="niCopy">复制句柄</button>
+    <button id="niClose2">关闭</button>
+  </div>
+</div>
 
 <div id="sfolder" class="hud hidden">
   <div class="dh">
@@ -1506,7 +1558,7 @@ window.addEventListener('pointerup', e => {
   if (drag && drag.moved < 24) {
     if (S.mode === 'galaxy') {
       const n = hitGalaxy(e.clientX, e.clientY);
-      if (n) enterMind(n);
+      if (n) showNodeInfo(n);   // 2026-11-24：先看详情弹窗，由弹窗里的按钮决定要不要进思维聚焦
     } else {
       const it = hitMind(e.clientX, e.clientY);
       // 点中心焦点卡 = 返回星系（与 Esc 同效）—— 否则这张最显眼的卡点了永远没反应
@@ -1564,7 +1616,8 @@ cv.addEventListener('pointerleave', () => { $('tip').style.display = 'none'; S.h
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('q').focus(); }
   if (e.key === 'Escape') {
-    if (S.mode === 'mind') backToGalaxy();
+    if (nodeInfoOpen()) closeNodeInfo();          // 弹窗优先关（2026-11-24）
+    else if (S.mode === 'mind') backToGalaxy();
     $('q').blur(); $('q').value = ''; S.query = ''; $('viewMenu').classList.add('hidden');
   }
 });
@@ -1594,6 +1647,52 @@ function showDetail(n) {
   const rels = neighborsOf(n).slice(0, 9).map(o => '<span class="rel" data-go="' + o.id + '">' + esc(o.label) + '</span>');
   $('dRels').innerHTML = rels.join('') || '<span style="color:#4f6684;font-size:11px">无连接</span>';
 }
+
+/* ================= 节点详情弹窗（2026-11-24 新增） =================
+   星系视图点节点 → 先弹这张大卡看详情（原来是一点就换到思维聚焦视图，看不到"这条记忆到底写了什么"）。
+   弹窗里可以再点「进入思维聚焦」深入，也可以点关系标签跳到相邻节点。 */
+let niCur = null;
+function showNodeInfo(n) {
+  if (!n) return;
+  niCur = n;
+  const b = $('niBadge');
+  b.textContent = 'L' + n.layer + ' ' + LN[n.layer] + ' · ' + n.type;
+  b.style.color = LC[n.layer];
+  b.style.borderColor = hexA(LG[n.layer], .5);
+  $('niTitle').textContent = n.label || '(无题)';
+  $('niId').textContent = 'hub://node/' + n.id + (n.key ? ' · ' + n.key : '');
+  $('niSum').textContent = n.summary || '—';
+  $('niFull').textContent = String(n.body || n.summary || '（无全文）');
+  const metas = (n.meta || []).map(m => '<span class="tag">' + esc(m) + '</span>');
+  if (n.date) metas.unshift('<span class="tag am">' + n.date + '</span>');
+  metas.push('<span class="tag">分数 ' + (n.score || 0).toFixed(2) + '</span>');
+  $('niMetas').innerHTML = metas.join('');
+  const rels = neighborsOf(n).slice(0, 12).map(o => '<span class="rel" data-go2="' + o.id + '">' + esc(o.label) + '</span>');
+  $('niRels').innerHTML = rels.join('') || '<span style="color:#4f6684;font-size:11px">无连接</span>';
+  $('nodeinfo').classList.remove('hidden');
+  $('niMask').classList.remove('hidden');
+  $('niFull').scrollTop = 0;
+}
+function closeNodeInfo() {
+  $('nodeinfo').classList.add('hidden');
+  $('niMask').classList.add('hidden');
+}
+function nodeInfoOpen() { return !$('nodeinfo').classList.contains('hidden'); }
+$('niClose').addEventListener('click', closeNodeInfo);
+$('niClose2').addEventListener('click', closeNodeInfo);
+$('niMask').addEventListener('click', closeNodeInfo);
+$('niFocus').addEventListener('click', () => { const n = niCur; closeNodeInfo(); if (n) enterMind(n); });
+$('niCopy').addEventListener('click', () => {
+  if (!niCur) return;
+  const t = 'hub://node/' + niCur.id;
+  try { navigator.clipboard.writeText(t); toast('已复制 ' + t); }
+  catch (e) { toast('复制失败：' + t); }
+});
+// 弹窗里的「连接」标签：点了跳到那个节点
+document.addEventListener('click', e => {
+  const rel = e.target.closest('[data-go2]');
+  if (rel) { const n = byId.get(rel.dataset.go2); if (n) showNodeInfo(n); }
+});
 document.addEventListener('click', e => {
   if (e.target.closest('#dMore')) {
     const el = $('dFull'), btn = $('dMore');
