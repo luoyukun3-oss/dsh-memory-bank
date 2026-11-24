@@ -57,18 +57,28 @@ const QUOTA = {
 };
 const DEFAULT_QUOTA = 6;
 
-/** 星团定义：id / 显示名 / 层级 / 角度 / 半径 / 散布 */
+/** 星团定义：id / 显示名 / 层级 / 角度 / 半径 / 散布
+ *  ⚠️ 2026-11-24 拉开间距（主人：「几个星团离得太近、有的贴在一起」）。
+ *     依据 layout-design 的数值校验（45 对团全部满足 d >= 1.15*(s1+s2)，最小余量 +17.8）：
+ *       · spread 统一 ×0.85（让团块更紧凑，团间更开阔）
+ *       · ar 普遍外移，**故障星云 336→558 最激进** —— 它和决策星环方位角只差 0.53 rad，
+ *         而画布 y 方向已顶到 408/420，径向是唯一出路
+ *       · ax 微调，最大 0.20 rad(11.5°)，方位感（谁在左上谁在右上）全部保留
+ *     校验口径：y 有 *0.82 压扁（椭圆盘面），算距离要还原；cam.z≈0.95、1280×800 下
+ *     屏幕上最远点 1217×788，未裁切。
+ *     ⚠️ 改这里要重跑生成器才生效；lightRelax() 还会把 spread 按 min(s*1.3, maxD*1.18) 放大
+ *     （实测平均 1.12 倍），所以"纸上不侵入"≠"屏幕上不侵入"，校验时要复现它。 */
 const CLUSTER_DEF = [
-  { key: 'lessons.md',   id: 'cl_lessons',   name: '教训星团',   layer: 1, ax: -2.30, ar: 262, spread: 132, type: 'lesson',   tag: '教训' },
-  { key: 'procedures.md',id: 'cl_procedures',name: '招式星团',   layer: 1, ax: -0.62, ar: 300, spread: 92,  type: 'procedure',tag: '招式' },
-  { key: 'events.md',    id: 'cl_events',    name: '事件星系',   layer: 2, ax: 0.56,  ar: 274, spread: 104, type: 'event',    tag: '事件' },
-  { key: 'faults.md',    id: 'cl_faults',    name: '故障星云',   layer: 2, ax: 2.28,  ar: 336, spread: 112, type: 'fault',    tag: '故障' },
-  { key: 'decisions.md', id: 'cl_decisions', name: '决策星环',   layer: 2, ax: 2.00,  ar: 306, spread: 92,  type: 'decision', tag: '决策' },
-  { key: 'aliases.md',   id: 'cl_aliases',   name: '别名词云',   layer: 2, ax: -1.66, ar: 342, spread: 80,  type: 'alias',    tag: '别名' },
-  { key: 'journal',      id: 'cl_journal',   name: '流水星系',   layer: 3, ax: 0.14,  ar: 452, spread: 118, type: 'journal',  tag: '流水' },
-  { key: 'other',        id: 'cl_other',     name: '归档星团',   layer: 3, ax: -1.02, ar: 424, spread: 84,  type: 'other',    tag: '其他' },
-  { key: 'preferences.md', id: 'cl_pref',    name: '偏好星团',   layer: 1, ax: -1.42, ar: 356, spread: 62,  type: 'pref',     tag: '偏好' },
-  { key: 'environment.md', id: 'cl_env',     name: '环境星团',   layer: 3, ax: 1.16,  ar: 400, spread: 70,  type: 'env',      tag: '环境' },
+  { key: 'lessons.md',   id: 'cl_lessons',   name: '教训星团',   layer: 1, ax: -2.42, ar: 325, spread: 112, type: 'lesson',   tag: '教训' },
+  { key: 'procedures.md',id: 'cl_procedures',name: '招式星团',   layer: 1, ax: -0.60, ar: 353, spread: 78,  type: 'procedure',tag: '招式' },
+  { key: 'events.md',    id: 'cl_events',    name: '事件星系',   layer: 2, ax: 0.59,  ar: 275, spread: 88,  type: 'event',    tag: '事件' },
+  { key: 'faults.md',    id: 'cl_faults',    name: '故障星云',   layer: 2, ax: 2.48,  ar: 558, spread: 95,  type: 'fault',    tag: '故障' },
+  { key: 'decisions.md', id: 'cl_decisions', name: '决策星环',   layer: 2, ax: 1.95,  ar: 320, spread: 78,  type: 'decision', tag: '决策' },
+  { key: 'aliases.md',   id: 'cl_aliases',   name: '别名词云',   layer: 2, ax: -1.75, ar: 412, spread: 68,  type: 'alias',    tag: '别名' },
+  { key: 'journal',      id: 'cl_journal',   name: '流水星系',   layer: 3, ax: 0.13,  ar: 501, spread: 100, type: 'journal',  tag: '流水' },
+  { key: 'other',        id: 'cl_other',     name: '归档星团',   layer: 3, ax: -1.00, ar: 508, spread: 71,  type: 'other',    tag: '其他' },
+  { key: 'preferences.md', id: 'cl_pref',    name: '偏好星团',   layer: 1, ax: -1.36, ar: 371, spread: 53,  type: 'pref',     tag: '偏好' },
+  { key: 'environment.md', id: 'cl_env',     name: '环境星团',   layer: 3, ax: 1.16,  ar: 452, spread: 60,  type: 'env',      tag: '环境' },
 ];
 
 const clusterOfKey = {};
