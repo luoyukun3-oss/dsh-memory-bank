@@ -106,6 +106,24 @@ function clip(t, n) {
   return String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
 }
 
+/**
+ * 条目的日期（2026-11-24 补）。
+ * 为什么必须给节点挂 date：底部时间轴点击后走的是模板里的过滤
+ *   `const dim = (S.query && !match(n)) || (S.day && n.date && n.date !== S.day)`
+ * —— `n.date` 为 undefined 时整条恒假 ⇒ 日期轴点得再准，星图也**一个节点都不变**
+ * ⇒ 主人报的「时间轴点日期无法聚焦」就是这个。DAYS 本来就是从 page 里正则提取的
+ * （见下方「日期数据」段），这里用同一套规则给每个节点补回去。
+ * 取值优先级：page 路径（journal 的 `journal/session-x/2026-11-24` 最准）→ 原始 title
+ * （events/faults 的条目标题常以 `2026-11-22 …` 开头，尽管 cleanTitle 会把前缀去掉）。
+ * 两处都没有就返回 null —— 侧栏过滤条件会跳过它（不过滤、保持常亮），这是有意的保守策略。
+ */
+function dateOf(d) {
+  const fromPage = String(d.page || '').match(/(\d{4}-\d{2}-\d{2})/);
+  if (fromPage) return fromPage[1];
+  const fromTitle = String(d.title || '').match(/(\d{4}-\d{2}-\d{2})/);
+  return fromTitle ? fromTitle[1] : null;
+}
+
 const out = [];
 out.push('/* ===== 记忆银行星图数据（由 tools/star-map.mjs 生成，勿手改） ===== */');
 out.push('const CLUSTERS = [');
@@ -126,6 +144,9 @@ out.push('');
 
 const anchors = [];
 let totalNodes = 0;
+let datedCount = 0;   // 带 date 的节点数（用于输出统计，确认时间轴过滤有东西可滤）
+const pickedDateSet = new Set();   // 被选中节点出现过的日期 —— 时间轴口径与节点保持一致
+const dateNodeCount = new Map();   // 日期 → 该日期的节点数（时间轴密度条 + note 用）
 
 for (const c of CLUSTER_DEF) {
   const list = (groups[c.key] || []).slice();
@@ -147,8 +168,16 @@ for (const c of CLUSTER_DEF) {
     const len = String(d.text || '').length;
     const size = 7 + Math.min(6, Math.round(len / 120));
     const score = Math.max(.25, Math.min(1, .35 + len / 900));
-    out.push(`  N(${esc(title)}, ${c.layer}, '${c.type}', ${size}, ${score.toFixed(2)}, '', { key: ${esc(key)}, summary: ${esc(clip(d.text, 160))}, body: ${esc(clip(d.text, 3000))}, title: ${esc(clip(d.title, 120))}, meta: [${esc(clip(d.page, 40))}] }),`);
+    // 日期：让底部时间轴点击能真正过滤（见 dateOf 的注释）
+    const dt = dateOf(d);
+    const dateField = dt ? `, date: '${dt}'` : '';
+    out.push(`  N(${esc(title)}, ${c.layer}, '${c.type}', ${size}, ${score.toFixed(2)}, '', { key: ${esc(key)}, summary: ${esc(clip(d.text, 160))}, body: ${esc(clip(d.text, 3000))}, title: ${esc(clip(d.title, 120))}, meta: [${esc(clip(d.page, 40))}]${dateField} }),`);
     totalNodes++;
+    if (dt) {
+      datedCount++;
+      pickedDateSet.add(dt);
+      dateNodeCount.set(dt, (dateNodeCount.get(dt) || 0) + 1);
+    }
   });
   out.push('];');
   out.push(`add(${varName}, '${c.id}');`);
@@ -180,17 +209,20 @@ out.push('');
 
 // 日期数据：取 journal 里出现过的日期（底部时间轴）
 out.push('/* 日期数据 */');
-const daySet = new Set();
-for (const d of docs) {
-  const m = String(d.page || '').match(/(\d{4}-\d{2}-\d{2})/);
-  if (m) daySet.add(m[1]);
-}
+// ⚠️ 2026-11-24 修正口径：时间轴必须与「节点实际带的 date」同源。
+//   旧写法从所有 docs 的 page 里正则提日期（= journal 路径日期，最近 10 天），
+//   但节点是「每页按正文长度取前 N 条」，它们的日期大量落在 9~10 月 ⇒
+//   点 11-16/17/18/20/21/23 这些天，**一个节点都不是那天** ⇒ 全图变暗，看着像"没反应"。
+//   改成：时间轴 = 被选中节点里出现过的日期（取最近 10 个不同日期），点哪天都必然有节点亮着。
+const pickedDates = [...pickedDateSet].sort();
+const daySet = new Set(pickedDates.slice(-10));
 const days = [...daySet].sort().slice(-10);
 out.push(`const DAYS = ${JSON.stringify(days)};`);
 out.push('const DAY_DATA = {');
 for (const d of days) {
-  const cnt = docs.filter(x => String(x.page || '').includes(d)).length;
-  out.push(`  '${d}': { has: ${cnt > 0 ? 1 : 0}, dens: ${Math.min(.95, .15 + cnt / 100).toFixed(2)}, note: '${cnt} 条' },`);
+  // 统计口径同样改成「节点数」——与点击日期后真正亮着的节点数一致（旧写法按 docs 数，对不上）
+  const cnt = dateNodeCount.get(d) || 0;
+  out.push(`  '${d}': { has: ${cnt > 0 ? 1 : 0}, dens: ${Math.min(.95, .15 + cnt / 40).toFixed(2)}, note: '${cnt} 条' },`);
 }
 out.push('};');
 
