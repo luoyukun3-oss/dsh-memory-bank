@@ -501,41 +501,9 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<section id="chat" class="hud">
-  <div class="ch-head">
-    <div class="av">◈</div>
-    <div><b>海拉</b><small>HELA · 聊天 / 按需检索</small></div>
-    <span class="tag">人设卡 v1</span>
-    <button class="x" id="chatClose">×</button>
-  </div>
-  <div class="ch-body" id="msgs">
-    <div class="msg bot">中枢在线。今天 <b>2026-10-31</b>：午饭 <span class="no">未记录</span> · 晚饭 <span class="no">未记录</span> · 事件 2 条。<br>要不要现在补一条？
-      <div class="src"><span class="chipx">hub://day/2026-10-31</span><span class="chipx am">11 月前生活事实 0 条</span></div>
-    </div>
-    <div class="msg user">10 月 28 日午饭吃的什么？</div>
-    <div class="msg bot">
-      <div class="cardx"><div class="k">2026-10-28 · 周三 · 记录扫描</div>
-        午饭 <span class="no">未记录</span> · 晚饭 <span class="no">未记录</span><br>
-        那天有：剪视频 · 回约 700 条评论 · 晚上播《示例游戏》（349 弹幕 / 回 296 条）</div>
-      <div class="src"><span class="chipx">hub://day/2026-10-28</span><span class="chipx am">2 个缺口</span></div>
-    </div>
-  </div>
-  <div class="quick" id="quick">
-    <button data-q="你是谁？">你是谁</button><button data-q="陪我聊聊">陪我聊聊</button><button data-q="10月28日午饭吃什么？">10月28日午饭</button>
-    <button data-q="抖音粉丝 top10">粉丝榜</button>
-    <button data-q="示例最新成片在哪？">找成片</button>
-    <button data-q="哪些文件能清理？">空间体检</button>
-  </div>
-  <div class="ch-foot">
-    <input id="chinput" placeholder="问中枢，或直接说「今天午饭吃了…」">
-    <button id="chsend">↵</button>
-  </div>
-</section>
 
-<div id="chatWrap">
-  <canvas id="orbit"></canvas>
-  <button id="chatToggle">✦ 海拉</button>
-</div>
+
+
 
 <footer id="bottom" class="hud">
   <div class="tl">
@@ -840,7 +808,6 @@ function resize() {
   cv.style.width = S.W + 'px'; cv.style.height = S.H + 'px';
   ctx.setTransform(S.DPR, 0, 0, S.DPR, 0, 0);
   buildNebula();
-  sizeOrbit();
   homeCam();
   $('q').placeholder = S.W < 980 ? '搜索…' : '搜索节点 / 某天 / 粉丝 / 高频词';
 }
@@ -989,7 +956,6 @@ function enterMind(n) {
   $('crumbCluster').textContent = (clusterById[n.cluster] || { name: '核心' }).name;
   $('crumbNode').textContent = n.label;
   showDetail(n);
-  closeChat(false);
 }
 function backToGalaxy() {
   S.mode = 'galaxy'; S.focus = null; S.mind = null;
@@ -1030,7 +996,6 @@ function draw(t) {
 
   const at = S.clock * 1000;
   if (S.mode === 'galaxy') drawGalaxy(at); else drawMind(at);
-  drawOrbit();
 
   if (S.anim) { /* 动效开关控制脉动幅度 */ }
   } catch (e) { console.warn('hub draw error', e); }
@@ -1599,8 +1564,7 @@ cv.addEventListener('pointerleave', () => { $('tip').style.display = 'none'; S.h
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('q').focus(); }
   if (e.key === 'Escape') {
-    if (!$('chat').classList.contains('open')) { if (S.mode === 'mind') backToGalaxy(); }
-    else closeChat();
+    if (S.mode === 'mind') backToGalaxy();
     $('q').blur(); $('q').value = ''; S.query = ''; $('viewMenu').classList.add('hidden');
   }
 });
@@ -1744,13 +1708,9 @@ function applyMode(m) {
   if (badge) badge.textContent = m === 'single' ? '单序列' : '多模态';
   document.querySelectorAll('[data-mode2]').forEach(b => b.classList.toggle('on', b.dataset.mode2 === m));
   if (m === 'single') {
-    $('chat').classList.add('open');
-    $('chatWrap').classList.add('hidden');
     $('modeModal').classList.add('hidden');
-    toast('单序列模式：星图 + 常驻聊天，只服务当前工作区');
+    toast('单序列模式：只服务当前工作区');
   } else {
-    $('chat').classList.remove('open');
-    $('chatWrap').classList.remove('hidden');
     $('modeModal').classList.add('hidden');
     toast('多模态模式：多工作区、文件索引、星图与检索');
   }
@@ -2128,233 +2088,7 @@ $('zin').addEventListener('click', () => S.cam.tz = Math.min(2.6, S.cam.tz * 1.1
 $('zout').addEventListener('click', () => S.cam.tz = Math.max(.4, S.cam.tz / 1.18));
 $('zreset').addEventListener('click', () => { homeCam(); });
 
-/* ================= 海拉按钮的环绕粒子 ================= */
-const orbitCv = document.getElementById('orbit');
-const octx = orbitCv.getContext('2d');
-const ORB = [
-  { r: 1.0, sp: .55, ph: 0, c: '#38e8ff', s: 1.8 },
-  { r: .86, sp: -.42, ph: 2.1, c: '#ffcf7a', s: 1.6 },
-  { r: 1.14, sp: .32, ph: 4.2, c: '#8f7dff', s: 1.4 },
-  { r: .7, sp: -.75, ph: 1.2, c: '#7ef2ff', s: 1.2 },
-  { r: 1.26, sp: .24, ph: 5.4, c: '#ff4fd8', s: 1.1 },
-  { r: .95, sp: .9, ph: 3.3, c: '#bff8ff', s: 1.0 }
-];
-function sizeOrbit() {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  orbitCv.width = Math.round(156 * dpr); orbitCv.height = Math.round(120 * dpr);
-  orbitCv.style.width = '156px'; orbitCv.style.height = '120px';
-  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-function drawOrbit() {
-  const w = 156, h = 120, cx = w / 2, cy = h / 2;
-  octx.clearRect(0, 0, w, h);
-  for (const o of ORB) {
-    const a = S.clock * o.sp + o.ph;
-    const x = cx + Math.cos(a) * 46 * o.r;
-    const y = cy + Math.sin(a) * 30 * o.r;
-    const g = octx.createRadialGradient(x, y, 0, x, y, 11);
-    g.addColorStop(0, 'rgba(255,255,255,.85)');
-    g.addColorStop(.3, hexA(o.c, .7));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    octx.fillStyle = g; octx.beginPath(); octx.arc(x, y, 11, 0, Math.PI * 2); octx.fill();
-    octx.fillStyle = o.c; octx.beginPath(); octx.arc(x, y, o.s, 0, Math.PI * 2); octx.fill();
-  }
-}
 
-/* ================= 助理 ================= */
-const msgs = $('msgs');
-function addMsg(html, who) {
-  const d = document.createElement('div'); d.className = 'msg ' + who; d.innerHTML = html;
-  msgs.appendChild(d); msgs.scrollTop = msgs.scrollHeight;
-}
-function helmetCards(list) {
-  lastFileList = list;
-  return list.map((f, i) => '<div class="cardx"><div class="k">' + f.kind + ' · ' + f.size + '</div><b style="color:#eaf9ff">' + esc(f.name) + '</b><br><span style="font-size:9.5px;color:#7c93a8">' + esc(f.path) + '</span><div class="src" style="margin-top:6px"><button class="chipx" data-open="' + i + '">打开目录</button></div></div>').join('');
-}
-/* ================= 海拉角色卡（待你填写；这里是占位版） ================= */
-const PERSONA = {
-  name: '海拉', en: 'HELA',
-  company: '示例科技',
-  position: '开源示例的数字生命助手，一个可以放心的数字员工',
-  relation: '搭档 / 管家 / 员工，也可以是朋友',
-  callUser: '用户', callUserClose: '老朋友',
-  self: '我 / 海拉 / HELA', selfClose: '本小姐',
-  tone: '冷静、直接、不绕弯，偶尔腹黑幽默，还会吃醋',
-  quirks: ['好嘞', '让我看看', '别急'],
-  said: '别急，有我',
-  neverSay: '我爱你',
-  dislikes: '开黄腔、绕弯子、需求模糊',
-  missing: '我这边没有…的记录，你再仔细想想？',
-  greetLogin: '成功登录弧梦数字中枢，欢迎回来',
-  look: '短发，挑染蓝色和橙色，18 岁 Q 版女生',
-  voice: 'zh-CN-XiaoyiNeural / +8% / 不加 pitch',
-  safety: '不主动改数据；要改先问；涉及重要文件先提醒、等你确认再操作'
-};
-
-function timeWord() {
-  const h = new Date().getHours();
-  if (h < 6) return '凌晨好';
-  if (h < 9) return '早上好';
-  if (h < 12) return '上午好';
-  if (h < 14) return '中午好';
-  if (h < 18) return '下午好';
-  return '晚上好';
-}
-
-/* 意图路由：只有“要求找东西”时才检索，其余正常聊天 */
-const LOOKUP = /找|查|搜索|搜一下|在哪|哪里|位置|路径|文件|视频|素材|成片|mp4|mp3|zip|某天|几号|\d{1,2}\s*月\s*\d{1,2}|日记|那天|粉丝|高频|空间|清理|占用|打开目录|打开文件|索引/;
-
-function reply(q) {
-  const s = (q || '').trim();
-  if (!s) return;
-  if (/你.*(会|能|平时|干嘛|做什么)|陪我聊|聊聊|聊天|你是谁|在吗|你好|累|晚安|心情/.test(s)) return llmReply(s);
-  if (LOOKUP.test(s)) return lookupReply(s);
-  return llmReply(s);
-}
-
-let chatLog = [];
-let personaText = null;
-async function loadPersonaText() {
-  if (personaText !== null) return personaText;
-  try {
-    const r = await fetch(API_BASE + '/persona');
-    const j = await r.json();
-    if (j && j.ok && j.text) { personaText = j.text; return personaText; }
-  } catch (e) { /* ignore */ }
-  personaText = '';
-  return personaText;
-}
-function personaSystemPrompt(full) {
-  if (full) return '下面是你的人设卡，请严格按它说话：\n' + full.slice(0, 3500) +
-    '\n\n规则：你在跟用户聊天；不要主动检索资料；不要编造记录或事实，不知道就说不确定；口语化、简短，像人一样，不要客服腔。';
-  const p = PERSONA;
-  return '你是' + p.name + '，' + p.position + '。和用户的关系：' + p.relation + '。称呼用户「' + p.callUser + '」。说话风格：' + p.tone +
-    '。口头禅：' + p.quirks + '。绝不说「' + p.neverSay + '」。边界：' + p.safety + '。规则：聊天为主，不主动检索；不编造；不知道就说不确定；简短口语化。';
-}
-function ruleReplyText(s) {
-  const low = s.toLowerCase();
-  let out = '';
-  if (/^(你好|hi|hello|在吗|在不在|嗨|我回来了|回来了)/i.test(low) || /在吗|回来了/.test(s)) {
-    out = PERSONA.greetLogin + '。' + timeWord() + '，用户。';
-  } else if (/你是谁|介绍一下|你叫什么|名字/.test(s)) {
-    out = '我是海拉，' + PERSONA.position + '。平时陪你聊，你说「找 / 查 / 在哪 / 某天」我才去翻索引。';
-  } else if (/累|疲惫|烦|难受/.test(s)) {
-    out = '那就别找了，先靠一会儿。你说，我听着。';
-  } else if (/晚安|睡了|困了/.test(s)) {
-    out = '晚安，用户。别熬太晚。';
-  } else if (/谢谢|多谢|辛苦/.test(s)) {
-    out = '好嘞。';
-  } else if (/喜欢|想你|爱你|亲一个/.test(s)) {
-    out = '少来，用户。' + (Math.random() < .5 ? '本小姐不吃这套。' : '……先把活干完再说。');
-  } else if (/豆包|claude|gpt|kimi|别的助手|其他ai/i.test(s)) {
-    out = '哦，豆包那么好，你找它去啊。';
-  } else if (/离谱|过分|你确定/.test(s)) {
-    out = '好嘞，你说了算——不过我先吐槽一句：这要求挺离谱的。';
-  } else if (/陪我聊|聊聊|无聊|说说/.test(s)) {
-    out = '嗯，我在。随便聊，聊完再干活。';
-  } else if (/你怎么样|心情|状态/.test(s)) {
-    out = '还行。中枢在线，索引没报错。用户，你呢？';
-  } else if (/早|早上好|上午好|中午好|下午好|晚上好/.test(s)) {
-    out = timeWord() + '，用户。' + (Math.random() < .5 ? '今天想先聊，还是先找东西？' : '我在这儿。');
-  } else {
-    out = '嗯。要聊，还是要找东西？';
-  }
-  return out;
-}
-
-
-function chatReply(s) {
-  addMsg(esc(ruleReplyText(s)) + '<div class="src"><span class="chipx am">本地规则回复</span></div>', 'bot');
-}
-async function llmReply(q) {
-  const el = document.createElement('div');
-  el.className = 'msg bot';
-  el.innerHTML = '<span style="opacity:.6;letter-spacing:.2em">……</span>';
-  msgs.appendChild(el); msgs.scrollTop = msgs.scrollHeight;
-  try {
-    const full = await loadPersonaText();
-    const messages = [{ role: 'system', content: personaSystemPrompt(full) }].concat(chatLog.slice(-10), [{ role: 'user', content: q }]);
-    const r = await fetch(API_BASE + '/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: messages, maxTokens: 500 }) });
-    const ct = r.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) throw new Error('服务未连接');
-    const j = await r.json();
-    if (!j.ok) throw new Error(j.error || '模型调用失败');
-    el.innerHTML = esc(j.reply) + '<div class="src"><span class="chipx">海拉 · 模型回复</span></div>';
-    chatLog.push({ role: 'user', content: q }, { role: 'assistant', content: j.reply });
-    if (chatLog.length > 24) chatLog = chatLog.slice(-24);
-  } catch (e) {
-    const msg = String(e && e.message || e);
-    const fallback = ruleReplyText(q);
-    el.innerHTML = esc(fallback) + '<div class="src"><span class="chipx am">本地规则 · 模型未连上</span><span class="chipx">' + esc(msg.slice(0, 36)) + '</span></div>';
-    chatLog.push({ role: 'user', content: q }, { role: 'assistant', content: fallback });
-  }
-}
-
-async function lookupReply(q) {
-  const s = q.trim();
-  const low = s.toLowerCase();
-  const isDate = /午饭|晚饭|吃了|吃什么|夜宵|早饭|\d{1,2}\s*月\s*\d{1,2}|日记|那天/.test(s);
-  const isFile = /视频|成片|文件|位置|在哪|找到|素材|文件夹|mp4|zip|mp3|播报/.test(s);
-  const isFan = /粉丝|关注/.test(s);
-  const isStats = /清理|空间|多少G|磁盘|占用/.test(s);
-  if (isDate && !isFile) {
-    const m = s.match(/(\d{1,2})\s*月\s*(\d{1,2})/);
-    const date = m ? '2026-' + String(m[1]).padStart(2, '0') + '-' + String(m[2]).padStart(2, '0') : '2026-10-28';
-    const d = DAY_DATA[date];
-    addMsg('<div class="cardx"><div class="k">' + date + ' · 中枢扫描</div>午饭 <span class="no">未记录</span> · 晚饭 <span class="no">未记录</span><br><span style="font-size:10px;color:#8fa6bd">我这边没有 ' + date + ' 午饭/晚饭的记录，你再仔细想想？那天只记了内容与直播。</span></div><div class="src"><span class="chipx">hub://day/' + date + '</span><span class="chipx am">2 个缺口</span></div>', 'bot');
-  } else if (isFile) {
-    let real = [];
-    try {
-      const kw = s.replace(/[？?，。！!的了呢吧在吗我你他她它有个那这哪找查一下帮看看把里]/g, '').trim() || s;
-      const kw2 = s.replace(/[？?，。！!,，]/g, '').replace(/帮我|帮我找|帮我查|找一下|查一下|搜一下|在哪里|在哪儿|在哪|位置|文件夹|文件|一下|看看|的/g, '').trim();
-      const tries = Array.from(new Set([kw, kw2, s].filter(x => x && x.length >= 2)));
-      for (const kwTry of tries) {
-        const r = await fetch(API_BASE + '/search?q=' + encodeURIComponent(kwTry) + '&limit=6');
-        if (!r.ok) continue;
-        const j = await r.json();
-        if (j && j.ok && j.results && j.results.length) { real = j.results; break; }
-      }
-    } catch (e) { /* ignore */ }
-    if (real.length) {
-      const mapped = real.map(f => ({ name: f.name, path: f.dir, size: fmtSize(f.size), kind: kindOf(f.ext) }));
-      lastFileList = mapped;
-      addMsg('在真实索引里找到 ' + real.length + ' 个位置，点「打开目录」后你自己在文件夹里点选：' + helmetCards(mapped) + '<div class="src"><span class="chipx">hub://search</span><span class="chipx am">真实索引 · SQLite</span></div>', 'bot');
-    } else {
-      let hits = FILES.filter(f => (f.name + ' ' + f.path + ' ' + f.kind).toLowerCase().includes(low.replace(/[？?，。]/g, '')));
-      if (!hits.length) hits = FILES.filter(f => /视频|成片|素材|mp4/.test(f.kind + f.name));
-      hits = hits.slice(0, 3);
-      addMsg('真实索引里没搜到，先给你演示数据的位置：' + helmetCards(hits) + '<div class="src"><span class="chipx am">演示数据（未命中真实索引）</span></div>', 'bot');
-    }
-  } else if (isFan) {
-    addMsg('<div class="cardx"><div class="k">粉丝星团 · top5</div>@用户01 312 · @用户02 288 · @用户03 241 · @用户04 197 · @用户05 166<br><span style="font-size:10px;color:#8fa6bd">来自 viewers.json 25,562 人档案</span></div><div class="src"><span class="chipx">hub://fans/top</span></div>', 'bot');
-  } else if (isStats) {
-    addMsg('<div class="cardx"><div class="k">空间体检</div>工作区 38.5 GB / 191,786 文件<br>可回收：tmp/vibe 5.1 GB · 编年示例 重复 890 MB · 旧渲染帧 2.5 GB<br><span style="color:#ffc46b">只出建议，删除需要你确认</span></div><div class="src"><span class="chipx">hub://stats</span><span class="chipx am">不自动删</span></div>', 'bot');
-  } else {
-    const hits = searchAll(s).slice(0, 4);
-    if (!hits.length) {
-      addMsg('没有找到相关的节点或文件。可以试：「视频 / 成片 / 素材 / 10-28 / 粉丝 / 空间」。', 'bot');
-    } else {
-      const html = hits.map(h => {
-        if (h.t === 'node') return '<div class="cardx"><div class="k">L' + h.n.layer + ' ' + LN[h.n.layer] + ' · ' + esc(h.n.type) + '</div><b style="color:#eaf9ff">' + esc(h.n.label) + '</b><br><span style="font-size:9.5px;color:#7c93a8">' + esc((h.n.summary || '').slice(0, 42)) + '…</span><div class="src" style="margin-top:6px"><button class="chipx" data-node="' + h.n.id + '">在星图上打开</button></div></div>';
-        return helmetCards([h.f]);
-      }).join('');
-      addMsg('检索到 ' + hits.length + ' 条：' + html, 'bot');
-    }
-  }
-}
-function send() {
-  const v = $('chinput').value.trim(); if (!v) return;
-  addMsg(esc(v), 'user'); $('chinput').value = ''; setTimeout(() => reply(v), 260);
-}
-$('chsend').addEventListener('click', send);
-$('chinput').addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
-document.querySelectorAll('#quick button').forEach(b => b.addEventListener('click', () => {
-  $('chinput').value = b.dataset.q; send();
-}));
-function openChat() { $('chat').classList.add('open'); $('chatWrap').classList.add('hidden'); $('viewMenu').classList.add('hidden'); }
-function closeChat(showBtn = true) { $('chat').classList.remove('open'); if (showBtn) $('chatWrap').classList.remove('hidden'); }
-$('chatToggle').addEventListener('click', openChat);
-$('chatClose').addEventListener('click', () => closeChat());
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function toast(t) {
@@ -2496,7 +2230,6 @@ boot();
 window.__hub = {
   enterMind: (key) => { const n = byKey[key] || byId.get(key); if (n) enterMind(n); return !!n; },
   back: backToGalaxy,
-  openChat, closeChat,
   setLayer: (i, v) => { S.layers[i] = !!v; },
   setZoom: (z) => { S.cam.tz = z; },
   setDay: (d) => { S.day = d; document.querySelectorAll('.day').forEach(x => x.classList.toggle('active', x.dataset.day === d)); },
