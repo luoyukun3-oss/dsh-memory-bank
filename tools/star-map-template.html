@@ -900,15 +900,31 @@ const sx = (x) => (x - S.cam.x) * S.cam.z + S.W / 2;
 const sy = (y) => (y - S.cam.y) * S.cam.z + S.H / 2;
 
 /* ================= 布局 / 思维聚焦 ================= */
+/* mind 盘面的几何参数（2026-11-24 修）。
+   为什么需要：右侧 316px 的 #detail 面板 z-index:7，压在 canvas（z-index:1）之上，
+   卡片一旦落进面板区域，点击就被面板吃掉 —— 实测 1280 宽、21 张卡片里有 3~4 张点不着。
+   光收半径不行（卡片最宽 200px，半径收到能避开面板就把盘面挤爆了），所以两招一起：
+     ① ox —— 盘面中心整体**左移**（世界坐标，负数=左），给右侧面板让出空间；
+     ② R  —— 可用半径按窗口宽度算，扣掉面板宽度与卡片半宽。
+   宽屏才需要挪（<1100 时面板本来就压在画面边上，挪了反而偏）。
+   drawMind / hitMind 都读 S.mind.ox，保证画、点、连线三处中心一致。 */
+function mindGeom(vw) {
+  const ox = vw >= 1100 ? -90 : 0;
+  const R = Math.max(180, Math.min(340, vw / 2 - 244 + Math.abs(ox)));
+  return { ox, R };
+}
 function buildMind(focus) {
   const nbrs = neighborsOf(focus);
   const used = new Set([focus.id]);
   const items = [];
   const direct = nbrs.slice(0, 9);
+  // 几何自适应：中心左移 ox、半径 R（见 mindGeom 的注释）。二级还会再外偏 108，预留出来。
+  const geo = mindGeom(S.W);
+  const OX = geo.ox;
+  const R = Math.max(150, geo.R - 108);
   direct.forEach((n, i) => {
     const a = -Math.PI / 2 + i * (Math.PI * 2 / Math.max(6, direct.length)) + .18;
-    const R = 218;
-    items.push({ n, x: Math.cos(a) * R, y: Math.sin(a) * R * .92, lv: 1 });
+    items.push({ n, x: OX + Math.cos(a) * R, y: Math.sin(a) * R * .92, lv: 1 });
     used.add(n.id);
   });
   // 二级：每个一级节点挑 1-2 个同星团兄弟
@@ -928,10 +944,12 @@ function buildMind(focus) {
     });
   });
   relaxMind(items);
-  S.mind = { focus, items };
+  S.mind = { focus, items, ox: OX };
   return S.mind;
 }
 function relaxMind(items) {
+  const geo = mindGeom(S.W);
+  const OX = geo.ox, MR2 = geo.R;   // 约束中心跟着左移，半径用自适应值
   const P = items.map(it => { const s = cardSize(it.n, it.lv); return { it, x: it.x, y: it.y, w: s.w, h: s.h }; });
   for (let iter = 0; iter < 120; iter++) {
     for (let i = 0; i < P.length; i++) {
@@ -948,10 +966,13 @@ function relaxMind(items) {
       }
     }
     for (const p of P) {
-      const d = Math.hypot(p.x, p.y);
-      if (d < 165) { const k = (165 - d) / (d || 1); p.x *= 1 + k; p.y *= 1 + k; }
-      const dm = Math.hypot(p.x, p.y);
-      if (dm > 420) { p.x *= 420 / dm; p.y *= 420 / dm; }
+      // 以左移后的中心 (OX, 0) 为原点做推挤/收边
+      const dx0 = p.x - OX, dy0 = p.y;
+      const d = Math.hypot(dx0, dy0);
+      if (d < 165) { const k = (165 - d) / (d || 1); p.x = OX + dx0 * (1 + k); p.y = dy0 * (1 + k); }
+      const dx1 = p.x - OX, dy1 = p.y;
+      const dm = Math.hypot(dx1, dy1);
+      if (dm > MR2) { p.x = OX + dx1 * MR2 / dm; p.y = dy1 * MR2 / dm; }
     }
   }
   P.forEach((p, i) => { items[i].x = p.x; items[i].y = p.y; });
@@ -1367,7 +1388,7 @@ function drawMind(t) {
   for (let r = 70; r <= 460; r += 78) { ctx.beginPath(); ctx.arc(0, 0, r * z, 0, Math.PI * 2); ctx.stroke(); }
   ctx.restore();
   const m = S.mind; if (!m) return;
-  const fx = sx(0), fy = sy(0);
+  const fx = sx(m.ox || 0), fy = sy(0);
   // 连到一级
   for (const it of m.items) {
     const x = sx(it.x), y = sy(it.y);
@@ -1487,11 +1508,27 @@ function hitGalaxy(mx, my) {
   return best;
 }
 function hitMind(mx, my) {
-  if (!S.mind) return null;
-  for (const it of S.mind.items) {
+  const m = S.mind;
+  if (!m || !m.items) return null;
+  const z = S.cam.z;
+  /* ① 中心焦点卡：drawFocusCard 画的 236×62 大卡，**不在 items 里** ⇒
+        之前点它毫无反应（mind 模式最显眼的对象反而点不动）。这里单独判一次。 */
+  if (m.focus) {
+    const cs = Math.max(.6, Math.min(1.1, z));    // 与 drawFocusCard 的缩放系数保持一致
+    const fw = 236 * cs, fh = 62 * cs;
+    const fx = sx(m.ox || 0), fy = sy(0);
+    if (Math.abs(mx - fx) <= fw / 2 + 2 && Math.abs(my - fy) <= fh / 2 + 2) {
+      return { n: m.focus, lv: 0, focusCard: true };
+    }
+  }
+  /* ② 普通卡片：命中框必须乘缩放。drawCard 会按 z 缩放视觉尺寸，
+        而这里原来用未缩放的 w/h ⇒ z<1 时命中框比视觉大（点空白也"聚焦"）、
+        z>1 时反而更小（点边缘没反应）。系数与 drawCard 完全一致。 */
+  const cs = Math.max(.55, Math.min(1.15, z));
+  for (const it of m.items) {
     const x = sx(it.x), y = sy(it.y);
     const { w, h } = cardSize(it.n, it.lv);
-    if (Math.abs(mx - x) <= w / 2 + 2 && Math.abs(my - y) <= h / 2 + 2) return it;
+    if (Math.abs(mx - x) <= (w * cs) / 2 + 2 && Math.abs(my - y) <= (h * cs) / 2 + 2) return it;
   }
   return null;
 }
@@ -1507,7 +1544,9 @@ window.addEventListener('pointerup', e => {
       if (n) enterMind(n);
     } else {
       const it = hitMind(e.clientX, e.clientY);
-      if (it && it.n !== S.focus) { enterMind(it.n); }
+      // 点中心焦点卡 = 返回星系（与 Esc 同效）—— 否则这张最显眼的卡点了永远没反应
+      if (it && it.focusCard) { backToGalaxy(); }
+      else if (it && it.n !== S.focus) { enterMind(it.n); }
     }
   }
   drag = null; cv.classList.remove('drag');
