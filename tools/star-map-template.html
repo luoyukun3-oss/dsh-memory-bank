@@ -140,6 +140,10 @@
     background:rgba(56,232,255,.07);color:var(--cy);font-size:12px;cursor:pointer;font-family:var(--sans);transition:.15s}
   #nodeinfo .ni-a button:hover{background:rgba(56,232,255,.17);border-color:rgba(56,232,255,.42)}
   #nodeinfo .ni-a #niFocus{background:linear-gradient(160deg,rgba(56,232,255,.26),rgba(56,232,255,.08));border-color:rgba(56,232,255,.5)}
+  #nodeinfo .ni-a #niAsk{background:linear-gradient(160deg,rgba(255,196,107,.3),rgba(255,196,107,.08));
+    border-color:rgba(255,196,107,.65);color:#ffd894;font-weight:600;
+    box-shadow:0 0 22px rgba(255,196,107,.18)}
+  #nodeinfo .ni-a #niAsk:hover{background:linear-gradient(160deg,rgba(255,196,107,.44),rgba(255,196,107,.14));border-color:rgba(255,196,107,.9)}
   .tag.am{color:var(--gold);border-color:rgba(255,196,107,.3)}
   .rels{display:flex;gap:5px;flex-wrap:wrap}
   .rel{font-size:10.5px;padding:3px 8px;border-radius:20px;border:1px solid var(--line);color:var(--cy);cursor:pointer;
@@ -462,21 +466,6 @@ window.addEventListener('unhandledrejection', function (e) {
     <div class="k">工作区目录（索引这里的文件）</div>
     <div class="wslist" id="wsList"></div>
     <button class="mini" id="wsPick">＋ 选择目录…</button>
-    <div class="k">海拉的模型 API</div>
-    <select class="sel" id="mProvider">
-      <option value="deepseek">DeepSeek</option>
-      <option value="doubao">豆包（火山方舟）</option>
-      <option value="openai">OpenAI / GPT</option>
-      <option value="custom">自定义（OpenAI 兼容）</option>
-    </select>
-    <input class="inp" id="mBase" placeholder="Base URL（如 https://api.deepseek.com/v1）">
-    <input class="inp" id="mModel" placeholder="模型名（豆包填接入点 ID）">
-    <input class="inp" id="mKey" type="password" placeholder="API Key（只存本机，加密保存，不回传）">
-    <div class="mrow2">
-      <button class="mini" id="mSave">保存模型</button>
-      <button class="mini" id="mTest">测试连接</button>
-      <span class="mstate" id="mState"></span>
-    </div>
     <div class="k">当前数据目录</div>
     <div class="mono-small" id="dataDir">—</div>
   </div>
@@ -533,6 +522,7 @@ window.addEventListener('unhandledrejection', function (e) {
     <div class="rels" id="niRels"></div>
   </div>
   <div class="ni-a">
+    <button id="niAsk">问问你 ✦</button>
     <button id="niFocus">进入思维聚焦 →</button>
     <button id="niCopy">复制句柄</button>
     <button id="niClose2">关闭</button>
@@ -1688,6 +1678,51 @@ $('niCopy').addEventListener('click', () => {
   try { navigator.clipboard.writeText(t); toast('已复制 ' + t); }
   catch (e) { toast('复制失败：' + t); }
 });
+
+/* 「问问你」—— 把这条节点的内容打包成一段提问，尽量复制到剪贴板。
+   为什么是「复制」而不是「直接发给你」：星图是宿主 iframe 里的静态页，
+   目前没有向 DSH 会话投递消息的公开接口（2026-11-24 调研），复制→粘贴是最可靠的一步到位。 */
+function buildAskPrompt(n) {
+  const out = [];
+  out.push('请帮我解答这条记忆里的事：');
+  out.push('');
+  out.push('【' + (n.label || '无题') + '】');
+  out.push(String(n.body || n.summary || '（无正文）'));
+  if (n.date) { out.push(''); out.push('日期：' + n.date); }
+  if (n.meta && n.meta.length) out.push('来源：' + n.meta.join(' / '));
+  out.push('');
+  out.push('（来自记忆星图 · hub://node/' + n.id + '）');
+  return out.join('\n');
+}
+async function copyText(t) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(t);
+      return true;
+    }
+  } catch (e) { /* 继续降级 */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) { return false; }
+}
+$('niAsk').addEventListener('click', async () => {
+  if (!niCur) return;
+  const txt = buildAskPrompt(niCur);
+  const ok = await copyText(txt);
+  if (ok) {
+    toast('已复制提问（' + txt.length + ' 字）→ 粘贴到下方输入框发给我');
+  } else {
+    // 复制失败：把提问塞进全文区，让用户手动选中复制
+    $('niFull').textContent = txt;
+    toast('复制失败，已把提问放进「全文」区，手动选中复制即可');
+  }
+});
 // 弹窗里的「连接」标签：点了跳到那个节点
 document.addEventListener('click', e => {
   const rel = e.target.closest('[data-go2]');
@@ -2000,7 +2035,7 @@ function setServiceState(ok) {
     h.innerHTML = '当前是本地文件模式，设置需要中枢服务。<br>点下面启动服务，或双击 app\\启动.cmd。' +
       '<br><button class="mini" id="svcStart" style="margin-top:7px">启动中枢服务并连接</button>';
   } else h.textContent = '';
-  ['mProvider', 'mBase', 'mModel', 'mKey', 'mSave', 'mTest', 'wsPick'].forEach(id => { const el = $(id); if (el) el.disabled = !ok; });
+  ['wsPick'].forEach(id => { const el = $(id); if (el) el.disabled = !ok; });
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('#svcStart');
@@ -2027,23 +2062,16 @@ function renderWs() {
 async function saveWs() { try { await sApiPost('/config', { workspaceDirs: wsDirs }) } catch (e) { /* ignore */ } renderWs() }
 async function loadSettings() {
   try {
-    try { const p = await fetch(API_BASE + '/ping'); if (!p.ok) throw new Error('no ping') } catch (e) { setServiceState(false); $('dataDir').textContent = '未连接中枢服务'; $('mState').textContent = '服务未连接'; return }
+    try { const p = await fetch(API_BASE + '/ping'); if (!p.ok) throw new Error('no ping') } catch (e) { setServiceState(false); $('dataDir').textContent = '未连接中枢服务'; return }
     setServiceState(true);
     const st = await sApiGet('/status');
     $('dataDir').textContent = st.dataDir || '—';
     wsDirs = Array.isArray(st.workspaceDirs) ? st.workspaceDirs.slice() : [];
     renderWs();
     document.querySelectorAll('[data-setmode]').forEach(b => b.classList.toggle('on', b.dataset.setmode === (st.mode || 'multimodal')));
-    const m = await sApiGet('/model');
-    $('mProvider').value = m.provider || 'deepseek';
-    $('mBase').value = m.baseUrl || '';
-    $('mModel').value = m.model || '';
-    $('mKey').value = '';
-    $('mState').textContent = m.hasKey ? '已保存 Key（不会回显）' : '未配置 Key';
   } catch (e) {
     setServiceState(false);
     $('dataDir').textContent = '未连接中枢服务';
-    $('mState').textContent = '服务未连接：请用 http://127.0.0.1:8799/ 打开';
   }
 }
 $('setBtn').addEventListener('click', () => {
@@ -2071,33 +2099,6 @@ $('wsPick').addEventListener('click', async () => {
 document.addEventListener('click', e => {
   const d = e.target.closest('[data-wsdel]');
   if (d) { wsDirs.splice(Number(d.dataset.wsdel), 1); saveWs(); }
-});
-$('mProvider').addEventListener('change', () => {
-  const map = { deepseek: ['https://api.deepseek.com/v1', 'deepseek-chat'], doubao: ['https://ark.cn-beijing.volces.com/api/v3', ''], openai: ['https://api.openai.com/v1', 'gpt-4o-mini'], custom: ['', ''] };
-  const v = $('mProvider').value;
-  if (map[v]) { $('mBase').value = map[v][0]; $('mModel').value = map[v][1]; }
-});
-$('mSave').addEventListener('click', async () => {
-  try {
-    const r = await sApiPost('/model', { provider: $('mProvider').value, baseUrl: $('mBase').value, model: $('mModel').value, key: $('mKey').value });
-    $('mState').textContent = r.ok ? (r.hasKey ? '已保存 Key（加密存储）' : '已保存（无 Key）') : '保存失败';
-    $('mKey').value = '';
-  } catch (e) {
-    const msg = String(e && e.message || e);
-    if (msg.includes('服务未连接')) { setServiceState(false); $('mState').textContent = '服务未连接：请用服务版打开'; }
-    else $('mState').textContent = '保存失败：' + msg;
-  }
-});
-$('mTest').addEventListener('click', async () => {
-  $('mState').textContent = '测试中…';
-  try {
-    const r = await sApiPost('/model/test', {});
-    $('mState').textContent = r.ok ? ('连接成功 ' + r.ms + 'ms：' + (r.reply || '')) : ('失败：' + (r.error || '未知'));
-  } catch (e) {
-    const msg = String(e && e.message || e);
-    if (msg.includes('服务未连接')) { setServiceState(false); $('mState').textContent = '服务未连接：先运行 app\\启动.cmd，再用 http://127.0.0.1:8799/ 打开'; }
-    else $('mState').textContent = '失败：' + msg;
-  }
 });
 
 function openFolder(path, title) {
