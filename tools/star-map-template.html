@@ -1551,19 +1551,26 @@ cv.addEventListener('pointerdown', e => {
   cv.classList.add('drag');
 });
 window.addEventListener('pointerup', e => {
-  if (drag && drag.moved < 24) {
-    if (S.mode === 'galaxy') {
-      const n = hitGalaxy(e.clientX, e.clientY);
-      if (n) showNodeInfo(n);   // 2026-11-24：先看详情弹窗，由弹窗里的按钮决定要不要进思维聚焦
-    } else {
-      const it = hitMind(e.clientX, e.clientY);
-      // 点中心焦点卡 = 打开完整详情大窗（2026-11-24 改：原来这里是 backToGalaxy，
-      // 但主人反馈「思维聚焦里看不到完整信息」⇒ 先给详情，想退回星系按 Esc 或点「返回星系」）
-      if (it && it.focusCard) { showNodeInfo(m.focus); }
-      else if (it && it.n !== S.focus) { enterMind(it.n); }
+  // ⚠️ 用 try/finally 保证 drag 一定被清空（2026-11-24 踩过：回调里抛 ReferenceError
+  //    ⇒ 末尾的 drag = null 不执行 ⇒ drag 永远非空 ⇒ pointermove 一直按拖拽处理
+  //    ⇒ 整个视图"粘在鼠标上"。任何回调异常都不能让拖拽状态卡住。）
+  try {
+    if (drag && drag.moved < 24) {
+      if (S.mode === 'galaxy') {
+        const n = hitGalaxy(e.clientX, e.clientY);
+        if (n) showNodeInfo(n);   // 2026-11-24：先看详情弹窗，由弹窗里的按钮决定要不要进思维聚焦
+      } else {
+        const it = hitMind(e.clientX, e.clientY);
+        // 点中心焦点卡 = 打开完整详情大窗。
+        // ⚠️ 必须用 it.n —— hitMind 返回的就是 {n: m.focus, focusCard: true}；
+        //    写 m.focus 会 ReferenceError（m 是 hitMind 的内部变量，此处作用域里没有）。
+        if (it && it.focusCard) { showNodeInfo(it.n); }
+        else if (it && it.n !== S.focus) { enterMind(it.n); }
+      }
     }
+  } finally {
+    drag = null; cv.classList.remove('drag');
   }
-  drag = null; cv.classList.remove('drag');
 });
 window.addEventListener('pointermove', e => {
   S.mx = e.clientX; S.my = e.clientY; S.mt = performance.now();
