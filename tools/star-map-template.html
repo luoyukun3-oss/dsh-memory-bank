@@ -433,6 +433,10 @@ window.addEventListener('unhandledrejection', function (e) {
     <button class="mini on" data-opt="pfloat" data-v="1">中</button>
     <button class="mini" data-opt="pfloat" data-v="1.6">高</button>
   </div>
+  <div class="mrow"><span class="mx">标签</span>
+    <button class="mini on" data-opt="labels" data-v="0">精简</button>
+    <button class="mini" data-opt="labels" data-v="1">全部</button>
+  </div>
   <div class="mrow"><span class="mx">速度</span>
     <button class="mini" data-speed2="0">暂停</button>
     <button class="mini" data-speed2="0.35">慢</button>
@@ -609,6 +613,7 @@ const S = {
   hover: null, hoverMind: null,
   layers: [true, true, true, true],
   links: true, anim: !reduced, dust: 0, pfloat: 1,
+  allLabels: false,   // 2026-11-24：标签「精简 / 全部」开关（全部 = 每个节点都带标签，便于一次看全）
   query: '', day: null, t: 0,
   speed: 1, clock: 0, called: new Set(),
   mx: -9999, my: -9999, mt: 0, pull: 0,
@@ -1280,7 +1285,7 @@ function drawGalaxy(t) {
       ctx.strokeStyle = isHov ? hexA(LG[n.layer], .85) : 'rgba(255,210,140,.55)'; ctx.lineWidth = 1.2; ctx.stroke();
     }
     // 标签
-    const want = n.layer > 0 && (isHov || n.anchor || n.score > (S.W < 980 ? .88 : .8) || (S.query && match(n)));
+    const want = n.layer > 0 && (S.allLabels || isHov || n.anchor || n.score > (S.W < 980 ? .88 : .8) || (S.query && match(n)));
     if (want && !dim) labels.push({ n, x, y, R, isHov });
   }
   // L0 固定方位标签（先占位，节点标签让位）
@@ -1820,6 +1825,7 @@ document.querySelectorAll('[data-opt]').forEach(b => {
     if (opt === 'anim') S.anim = !!v;
     if (opt === 'dust') S.dust = v;
     if (opt === 'pfloat') S.pfloat = v;
+    if (opt === 'labels') S.allLabels = !!v;
     b.parentElement.querySelectorAll('.mini').forEach(x => x.classList.toggle('on', x === b));
   });
 });
