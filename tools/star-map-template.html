@@ -790,6 +790,45 @@ function forceLayout() {
   for (const n of NODES) { n.wx = n.x; n.wy = n.y; }
 }
 
+/* 装饰层数组 —— 2026-11-24 补。
+   模板在 4e140f3 精简时删掉了这三个定义，但 drawGalaxy / drawFloatParticles 里的
+   调用点全部保留 ⇒ 每帧抛 ReferenceError（被 draw 的 catch 吞成 warn）⇒ 整张星图画不出来。
+   这里留空数组：循环 0 次、零开销，调用点安全跳过。
+   将来想恢复星尘/伴星，把数据填进对应数组即可（原数量：FLOAT 900、COMPANIONS 按星团、ARM 3400）。 */
+const FLOAT = [];        // 漂浮微尘
+const COMPANIONS = [];   // 星团伴星
+const ARM = [];          // 螺旋星尘
+
+/* demo 节点布点 —— 2026-11-24 补（第二处病因）。
+   star-map.mjs 生成的节点只有 label/layer/type/size/score/cluster，**没有 x/y/r**；
+   而 lightRelax() 一上来就是 base = NODES.map(n => ({x:n.x, y:n.y}))，接着
+   `B.x - A.x` 得到 undefined - undefined = NaN ⇒ 所有参与连线的节点坐标变 NaN
+   ⇒ canvas 对 NaN 是**静默跳过**（不抛错、也不画）⇒ 修完 ReferenceError 后节点依然隐形。
+   这里按星团极坐标（CLUSTERS.ax 弧度 / ar 半径 / spread 散布半径）一次性布点。 */
+(function initDemoPositions() {
+  const clMap = new Map(CLUSTERS.map(c => [c.id, c]));
+  for (const c of CLUSTERS) {
+    c.x = Math.cos(c.ax) * c.ar;
+    c.y = Math.sin(c.ax) * c.ar * .82;
+  }
+  for (const n of NODES) {
+    if (n === CORE) { n.x = 0; n.y = 0; n.r = 13; continue; }
+    const c = clMap.get(n.cluster);
+    if (!c) { n.x = 0; n.y = 0; n.r = 4; continue; }
+    const h = hash01(n.id);
+    const a = h * Math.PI * 2;
+    const rr = c.spread * Math.sqrt(hash01(n.id + '#r'));
+    n.x = c.x + Math.cos(a) * rr;
+    n.y = c.y + Math.sin(a) * rr * .82;
+    n.r = 2.2 + ((n.size || 4) / 20) * 5.4;
+    if (n.ph === undefined) {
+      n.ph = h * 6.283;
+      n.dsp = .1 + hash01(n.id + '#s') * .2;
+      n.amp = 1 + (n.score || 0) * 2.4;
+    }
+  }
+})();
+
 rebuildNetwork();
 
 
@@ -1036,6 +1075,24 @@ function drawFloatParticles(mult) {
     ctx.beginPath();
     ctx.arc(x, y, sz, 0, Math.PI * 2);
     ctx.fill();
+  }
+}
+
+/* 节点漂移：把静止坐标 (x,y) 算成含正弦扰动的世界坐标 (wx,wy)。
+   ⚠️ 2026-11-24 修复：本函数在 4e140f3「改用原版生成器逻辑」精简模板时被删掉了定义，
+      但 drawGalaxy 第二行的调用没删 ⇒ 每帧抛 ReferenceError: updateDrift is not defined
+      ⇒ 被 draw() 的 catch 吞成 console.warn ⇒ 星团/节点/连线全不画，界面只剩背景星空。
+     别再单独删它：要删就连调用点一起删。
+   兜底：demo 节点可能没有 ph/dsp/amp（真实数据在 applyRealGraph 里才补），
+      缺字段按静止处理，避免 Math.sin(undefined)=NaN 让节点坐标变成 NaN 而隐形。 */
+function updateDrift() {
+  const c = S.clock;
+  for (const n of NODES) {
+    if (n === CORE || n.ph === undefined || n.dsp === undefined || n.amp === undefined) {
+      n.wx = n.x; n.wy = n.y; continue;
+    }
+    n.wx = n.x + Math.sin(c * n.dsp + n.ph) * n.amp;
+    n.wy = n.y + Math.cos(c * n.dsp * .83 + n.ph * 1.7) * n.amp * .85;
   }
 }
 
