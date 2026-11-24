@@ -498,6 +498,7 @@ window.addEventListener('unhandledrejection', function (e) {
     <div class="rels" id="dRels"></div>
   </div>
   <div class="acts">
+    <button data-act="full">完整详情 ⛶</button>
     <button data-act="pin">钉住</button>
     <button data-act="promote">提到高频</button>
     <button data-act="sink">沉底</button>
@@ -1556,8 +1557,9 @@ window.addEventListener('pointerup', e => {
       if (n) showNodeInfo(n);   // 2026-11-24：先看详情弹窗，由弹窗里的按钮决定要不要进思维聚焦
     } else {
       const it = hitMind(e.clientX, e.clientY);
-      // 点中心焦点卡 = 返回星系（与 Esc 同效）—— 否则这张最显眼的卡点了永远没反应
-      if (it && it.focusCard) { backToGalaxy(); }
+      // 点中心焦点卡 = 打开完整详情大窗（2026-11-24 改：原来这里是 backToGalaxy，
+      // 但主人反馈「思维聚焦里看不到完整信息」⇒ 先给详情，想退回星系按 Esc 或点「返回星系」）
+      if (it && it.focusCard) { showNodeInfo(m.focus); }
       else if (it && it.n !== S.focus) { enterMind(it.n); }
     }
   }
@@ -1619,6 +1621,7 @@ document.addEventListener('keydown', e => {
 
 /* ================= 详情面板 ================= */
 function showDetail(n) {
+  dCur = n;   // 记住当前侧栏显示的节点，「完整详情」按钮要用
   $('dTitle').textContent = n.label;
   $('dId').textContent = 'hub://node/' + n.id + (n.key ? ' · ' + n.key : '');
   const b = $('dBadge');
@@ -1645,7 +1648,10 @@ function showDetail(n) {
 
 /* ================= 节点详情弹窗（2026-11-24 新增） =================
    星系视图点节点 → 先弹这张大卡看详情（原来是一点就换到思维聚焦视图，看不到"这条记忆到底写了什么"）。
-   弹窗里可以再点「进入思维聚焦」深入，也可以点关系标签跳到相邻节点。 */
+   弹窗里可以再点「进入思维聚焦」深入，也可以点关系标签跳到相邻节点。
+   ⚠️ 2026-11-24 补：mind 模式下右侧 #detail 侧栏只有 316px、全文还得手动展开，
+      所以「点焦点卡」和侧栏新增的「完整详情」按钮都能打开这张大窗 —— 思维聚焦里也看得到完整内容。 */
+let dCur = null;      // 侧栏当前显示的节点
 let niCur = null;
 function showNodeInfo(n) {
   if (!n) return;
@@ -1805,6 +1811,8 @@ document.addEventListener('click', e => {
       return ok;
     };
     const a = act.dataset.act;
+    // 2026-11-24：侧栏只有 316px、全文还要手动展开 ⇒ 给一个直接开大窗看完整的入口
+    if (a === 'full') { showNodeInfo(node); return; }
     if (a === 'copy') {
       doCopy(handle + (page ? '    // ' + page : ''));
       toast('已复制句柄：' + handle);
