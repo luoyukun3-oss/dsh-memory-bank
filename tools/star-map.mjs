@@ -240,6 +240,6 @@ if (!tpl.includes('__STAR_DATA__')) {
 const html = tpl.replace('__STAR_DATA__', out.join('\n'));
 
 fs.writeFileSync(outFile, html, 'utf8');
-console.log('星图已生成: ' + outFile);
+console.log('神经网络已生成: ' + outFile);
 console.log(`索引 ${docs.length} 条 · 星团 ${CLUSTER_DEF.length} 个 · 节点 ${totalNodes} 个 · 日期 ${days.length} 天`);
 console.log('大小 ' + (fs.statSync(outFile).size / 1024).toFixed(1) + ' KB');
