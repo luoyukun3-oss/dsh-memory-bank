@@ -1716,17 +1716,58 @@ async function copyText(t) {
     return ok;
   } catch (e) { return false; }
 }
+/* 尝试直接把提问投递到当前 DSH 会话（2026-11-24 新增，渐进增强）。
+   依据 dsh-bridge-research 的调研：
+     · DSH 有官方 RPC 通道 POST /api/<method>，信封 {type:'client-request', rpcId, method, payload}
+     · 本页与宿主同源同端口 ⇒ 浏览器自动带 HttpOnly cookie（JS 读不到也不需要读）
+     · 端点 session/prompt 需要 sessionId，而 iframe 拿不到"当前会话" ⇒ 先用 session/list
+       按 updatedAt 取最新的那个（只有一个会话时必然正确；多会话时若发错，下面还有剪贴板兜底）
+   任何一步失败都返回 {ok:false}，调用方退回复制剪贴板，所以最差也是原来的体验。 */
+async function dshRpc(method, payload) {
+  const r = await fetch('/api/' + method, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())), method, payload }),
+  });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function sendToDsh(text) {
+  try {
+    const j = await dshRpc('session/list', {});
+    const items = (j && j.result && j.result.value && j.result.value.items) || [];
+    if (!items.length) return { ok: false, why: 'session/list 没返回会话' };
+    let best = items[0];
+    for (const it of items) {
+      const a = Date.parse(it.updatedAt || 0), b = Date.parse(best.updatedAt || 0);
+      if (a > b) best = it;
+    }
+    const r2 = await dshRpc('session/prompt', {
+      requestId: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())),
+      sessionId: best.id,
+      mode: 'queue',
+      content: [{ type: 'text', text }],
+      clientTimeZone: (Intl && Intl.DateTimeFormat) ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai') : 'Asia/Shanghai',
+    });
+    const v = r2 && r2.result;
+    if (v && v.ok) return { ok: true, sid: best.id };
+    return { ok: false, why: JSON.stringify((v && v.error) || v || r2).slice(0, 160) };
+  } catch (e) {
+    return { ok: false, why: String((e && e.message) || e) };
+  }
+}
+
 $('niAsk').addEventListener('click', async () => {
   if (!niCur) return;
   const txt = buildAskPrompt(niCur);
+  // ① 先试自动投递
+  const sent = await sendToDsh(txt);
+  if (sent.ok) { toast('已发给我（' + txt.length + ' 字），看对话里我的回答'); return; }
+  // ② 退回复制
   const ok = await copyText(txt);
-  if (ok) {
-    toast('已复制提问（' + txt.length + ' 字）→ 粘贴到下方输入框发给我');
-  } else {
-    // 复制失败：把提问塞进全文区，让用户手动选中复制
-    $('niFull').textContent = txt;
-    toast('复制失败，已把提问放进「全文」区，手动选中复制即可');
-  }
+  if (ok) toast('自动发送不可用（' + String(sent.why).slice(0, 40) + '）→ 已复制，粘贴发送');
+  else { $('niFull').textContent = txt; toast('复制也失败了，提问已放进「全文」区，手动选中复制'); }
 });
 // 弹窗里的「连接」标签：点了跳到那个节点
 document.addEventListener('click', e => {
