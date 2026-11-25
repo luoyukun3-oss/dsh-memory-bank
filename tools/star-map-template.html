@@ -197,14 +197,6 @@
   .mm-opt span{display:block;font-size:11.5px;line-height:1.8;color:var(--dim)}
   .mm-opt em{display:block;margin-top:10px;font-style:normal;font-family:var(--mono);font-size:9.5px;color:var(--gold)}
   .mm-foot{font-family:var(--mono);font-size:9px;color:var(--dim2);margin:0}
-  /* 单序列：星图保留、可交互；聊天常驻右侧（只服务当前工作区） */
-  body.mode-single #chatWrap{display:none!important}
-  body.mode-single #chat{left:auto;right:16px;top:76px;bottom:104px;width:min(432px,33vw);
-    transform:none;opacity:1;border-radius:14px;background:rgba(6,13,24,.84);z-index:9;
-    box-shadow:0 18px 60px rgba(0,0,0,.55)}
-  body.mode-single #chat .x{display:none}
-  body.mode-single #chat .ch-body{gap:11px}
-  body.mode-single #chat .msg{font-size:12px}
 
   /* ============ 设置面板 ============ */
   #settings{position:fixed;z-index:26;left:50%;top:50%;transform:translate(-50%,-50%);width:min(480px,92vw);
@@ -260,49 +252,8 @@
   #sfolder .acts{display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px 14px;border-top:1px solid var(--line)}
   #sfolder .acts button{padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:rgba(56,232,255,.06);color:var(--cy);font-size:11px;cursor:pointer;font-family:var(--sans)}
   #sfolder .acts button:hover{background:rgba(56,232,255,.16)}
-  .chipx[data-open],.chipx[data-node]{cursor:pointer}
 
-  /* ============ 聊天 / 海拉 ============ */
-  #chatWrap{position:fixed;z-index:8;right:34px;bottom:96px;display:flex;align-items:center;justify-content:center}
-  #orbit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:156px;height:120px;pointer-events:none;z-index:0}
-  #chatToggle{position:relative;z-index:1;height:42px;padding:0 16px;border-radius:22px;
-    border:1px solid rgba(56,232,255,.45);background:linear-gradient(150deg,rgba(56,232,255,.22),rgba(10,20,34,.9));
-    color:var(--cy2);font-size:12.5px;cursor:pointer;display:flex;align-items:center;gap:8px;
-    box-shadow:0 0 28px rgba(56,232,255,.25),inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(12px);transition:.18s}
-  #chatToggle:hover{box-shadow:0 0 40px rgba(56,232,255,.45)}
-  #chat{position:fixed;z-index:10;right:16px;top:76px;bottom:104px;width:370px;display:flex;flex-direction:column;
-    border-radius:14px;transform:translateX(calc(100% + 30px));opacity:0;transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .28s}
-  #chat.open{transform:none;opacity:1}
-  .ch-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
-  .ch-head .av{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;
-    background:linear-gradient(145deg,#0f2f45,#081520);border:1px solid rgba(56,232,255,.4);color:var(--cy2);font-size:13px;
-    box-shadow:0 0 16px rgba(56,232,255,.25)}
-  .ch-head b{font-size:12.5px}.ch-head small{display:block;font-family:var(--mono);font-size:8.5px;color:var(--dim2);letter-spacing:.14em;margin-top:2px}
-  .ch-head .x{margin-left:auto;background:none;border:0;color:var(--dim);font-size:17px;cursor:pointer;line-height:1}
-  .ch-head .tag{margin-left:auto;font-family:var(--mono);font-size:8.5px;color:var(--gold);border:1px solid rgba(255,196,107,.35);
-    padding:2px 7px;border-radius:20px}
-  .ch-body{flex:1;min-height:0;overflow:auto;padding:13px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin}
-  .ch-body::-webkit-scrollbar{width:5px}.ch-body::-webkit-scrollbar-thumb{background:rgba(56,232,255,.2);border-radius:3px}
-  .msg{max-width:93%;font-size:12px;line-height:1.68;border-radius:11px;padding:8px 11px;border:1px solid transparent}
-  .msg.user{align-self:flex-end;background:linear-gradient(160deg,rgba(56,232,255,.17),rgba(56,232,255,.05));border-color:rgba(56,232,255,.26)}
-  .msg.bot{align-self:flex-start;background:rgba(9,18,30,.88);border-color:var(--line)}
-  .src{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
-  .chipx{font-family:var(--mono);font-size:8.5px;color:var(--cy);border:1px solid rgba(56,232,255,.3);
-    background:rgba(56,232,255,.06);padding:2px 7px;border-radius:20px;cursor:pointer}
-  .chipx.am{color:var(--gold);border-color:rgba(255,196,107,.32);background:rgba(255,196,107,.06)}
-  .cardx{border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin-top:6px;background:rgba(3,10,18,.75);font-size:11px;line-height:1.75}
-  .cardx .k{font-family:var(--mono);font-size:8.5px;color:var(--dim2);letter-spacing:.16em}
   .ok{color:#39f0a6}.no{color:#7c8ea6}
-  .quick{display:flex;gap:5px;flex-wrap:wrap;padding:0 13px 8px}
-  .quick button{font-size:10px;color:var(--dim);background:rgba(56,232,255,.045);border:1px solid var(--line);
-    border-radius:20px;padding:3px 8px;cursor:pointer;font-family:var(--sans);transition:.15s}
-  .quick button:hover{color:var(--cy);border-color:rgba(56,232,255,.4)}
-  .ch-foot{display:flex;gap:7px;padding:10px;border-top:1px solid var(--line)}
-  .ch-foot input{flex:1;height:34px;border-radius:8px;border:1px solid var(--line);background:rgba(3,9,16,.85);
-    color:var(--ink);padding:0 10px;font-size:11.5px;outline:0;font-family:var(--sans)}
-  .ch-foot input:focus{border-color:rgba(56,232,255,.45)}
-  .ch-foot button{width:36px;height:34px;border-radius:8px;border:1px solid rgba(56,232,255,.35);cursor:pointer;
-    background:linear-gradient(160deg,rgba(56,232,255,.22),rgba(56,232,255,.07));color:var(--cy);font-size:14px}
 
   #tip{position:fixed;z-index:14;display:none;pointer-events:none;max-width:300px;padding:9px 11px;border-radius:9px;
     border:1px solid rgba(56,232,255,.32);background:rgba(4,11,20,.95);box-shadow:0 12px 44px rgba(0,0,0,.7);font-size:11.5px;line-height:1.6}
@@ -329,7 +280,7 @@
     .days{gap:3px}
     .day{font-size:9px;letter-spacing:-.02em;padding:0 1px}
     .day .pill{display:none}
-    #detail{display:none!important} #crumb{top:72px} #chat{width:calc(100vw - 32px);top:70px;bottom:100px}
+    #detail{display:none!important} #crumb{top:72px}
     #bottom{height:66px} .hint{display:none} .brand h1{font-size:13px} .brand small{display:none}
     #top{height:56px;padding:0 10px;gap:8px} #search{width:130px} .res .chip:nth-child(n+3){display:none}
     .tl .th span:not(.cur){display:none}
