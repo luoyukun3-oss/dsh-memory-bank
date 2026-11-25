@@ -58,6 +58,15 @@ ok(matchToolCues('准备备份一下配置').some((h) => h.id === 'git'), '「�
 ok(matchToolCues('今天新增备份 0 个').length === 0, '「新增备份 0 个」纯汇报 → 不命中');
 ok(matchToolCues('备份都在 _bak 目录').length === 0, '「备份都在」→ 不命中');
 
+console.log('\n[6a] Git 动作意图漏触发回归');
+for (const s of ['先给这个配置文件创建备份', '做个备份', '备份好了再改', '我先保存原文件，再改配置', '必须保存修改前版本']) {
+  ok(quickCue({ text: s })?.ids.includes('git'), s + ' → Git');
+}
+for (const s of ['今天新增备份 0 个', '备份都在 _bak 目录', '「创建备份」只是词表说明', '不需要备份', '不用创建备份', '不必为它存档']) {
+  ok(!quickCue({ text: s })?.ids.includes('git'), s + ' → 不误报');
+}
+ok(quickCue({ text: '先备份，不需要额外解释' })?.ids.includes('git'), '否定词不跨逗号连坐真意图');
+
 console.log('\n[6b] ★触发词要能读懂：不许出现占位符「相关操作」');
 const t1 = matchToolCues('先给这个文件做个备份')[0];
 ok(t1 && t1.trigger !== '相关操作', `git 的 trigger 是实际词「${t1?.trigger}」（不是占位符）`);

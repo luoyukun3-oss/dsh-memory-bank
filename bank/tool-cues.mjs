@@ -307,7 +307,7 @@ export function renderCues({ tools = [], memories = [] } = {}) {
     parts.push([head, ...memories.map((m) => `${m.brief}${m.where ? `\n（出处：${m.where}）` : ''}`)].join('\n'));
   }
 
-  parts.push('（这是按词表自动递过来的，不是主人说的；用不用你判断，路径与结论都实测/落盘过。）');
+  parts.push('（词表自动递过来的，不是主人原话；主人已定的规则仍须执行，其余用不用自行判断。）');
   return parts.join('\n\n');
 }
 
