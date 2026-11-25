@@ -66,7 +66,7 @@ export function quickCue(input, opts = {}) {
   try {
     const plain = stripCode(text);
     const leaked = COT_TAGS.filter((t) => plain.includes(t));
-    if (leaked.length) {
+    if (leaked.length && !(opts.usedToolIds || []).includes('cot-tag-leak')) {
       parts.push([
         `**思考链标签泄漏**：正文里出现了 ${leaked.map((t) => `\`${t}\``).join('、')} —— 思考的格式被写进了给主人看的正文。`,
         '下一步：**不要再输出任何标签**，直接写结论；若主人正看着，主动说明一次。',
