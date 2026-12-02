@@ -7,6 +7,7 @@ import { pendingLine } from './watch.mjs';
 import { HANDOFF_CHARS, INJECT_BUDGET, moodBudget } from './config-keys.mjs';
 import { recall } from './search.mjs';
 import { currentMoodWeight, formatMoodNote, loadMood } from './mood.mjs';
+import { formatProfileNote } from './profile.mjs';   // 双画像（2026-12-02）
 import { formatInboxBrief } from './dream-inbox.mjs';   // 联想收件箱（2026-10-18）
 import { formatMemoBrief } from './commands/memo.mjs';   // 备忘录（2026-10-18）
 import path from 'node:path';
@@ -254,6 +255,13 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
     if (n) parts.push(`【最近反思】${refl}｜${n} 条候选（主题分布/错误模式，要归类时读全文）\n→ ${path.join(rdir, refl)}`);
   }
 
+  // 5.4) 主人画像（双画像，2026-12-02 抄自 B 站「林一家」的场景协作）
+  //      只注入**主画像**（复盘汇总过的）最近 2 条 + 副画像计数；副画像本身不进注入
+  //      （它只是"某场景的观察"，参考 ≠ 定论）。空则返回 '' ⇒ 一分预算不占。
+  //      ⚠️ 排在【当前气氛】**之前**：画像属事实性参考，气氛只是语气补充（事实段优先于情绪段）。
+  const profileNote = formatProfileNote(dir);
+  if (profileNote) parts.push(profileNote);
+
   // 5.5) 当前气氛（情绪系统 v2，2026-10-13；决策见 decisions.md:8）
   //      ⚠️ **位置是设计约束，不是排版偏好**：它必须排在**所有事实段之后**（待办/事件/决策/故障/
   //      程序记忆/教训/反思都是事实段）—— 「事实段永远排在情绪段之前」。这样即使模型只读了
@@ -310,6 +318,7 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
                            //   提到 1150（余 100 字 ≈ 1 节），总注入实测 6894 + 250 = 7144，仍在 8000 内。
     ['最近反思', 300],
     ['当前气氛', moodBudget(currentMoodWeight(dir))],   // 2026-10-13 新增；10-13 晚改为**按权重档位取**（别在这里写字面量）
+    ['主人画像', 130],   // 2026-12-02 新增（双画像）：只给主画像最近 2 条 + 副画像计数；空则整段不出现
     ['记忆银行', 300],
   ];
   const capSeg = (p) => {

@@ -26,6 +26,7 @@ import { addWatch, applyIssue, clearPending, listWatch, formatWatchList, formatC
 import { fetchWatchTarget } from './watch-target.mjs';
 import { formatCueReport, loadCueTable, matchCues } from './cue.mjs';
 import { runMoodCommand } from './commands/mood.mjs';   // 情绪系统 v2（2026-10-13，按域拆出）
+import { runProfileCommand } from './commands/profile.mjs'; // 双画像（2026-12-02，抄自 B 站「林一家」）
 import { runEvCommand } from './commands/ev.mjs';       // 事件存储 SQLite（2026-10-26）
 import { runTickCommand } from './commands/tick.mjs';   // tick 主流程（2026-10-23 按域拆出）
 import { runExtractCli } from './extract.mjs';          // LLM 抽取通道（2026-11-09）：只产 inbox 候选
@@ -406,6 +407,13 @@ switch (cmd) {
   // mood：情绪系统 v2（2026-10-13）—— 实现按域拆到 commands/mood.mjs（cli.mjs 行数预算已到 99%，上轮欠账兑现）
   case 'mood': {
     runMoodCommand({ sub: positional[0] || 'show', arg: positional[1], opt, log, dir, cwd });
+    break;
+  }
+
+  // profile：双画像（2026-12-02，抄自 B 站「林一家」的场景协作）——
+  //   副画像人人可写（必须带 evidence），主画像只有 `--source review` 能晋升（代码层强制）。
+  case 'profile': {
+    runProfileCommand({ sub: positional[0] || 'show', arg: positional[1], opt, log, dir });
     break;
   }
 
