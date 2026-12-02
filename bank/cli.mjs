@@ -185,7 +185,13 @@ switch (cmd) {
   // handoff：看一眼「跨会话交接」当前抓到什么（默认只读不写；--write 才重新生成）
   // 为什么要单独给命令：`tick` 会覆盖它，出问题时得能**不惊动 tick** 地复看与重算。
   case 'handoff': {
-    const r = writeHandoff(dir, { cwd, write: !!opt('write'), turns: Number(opt('turns', undefined)) || undefined });
+    // ⚠️ `--force` 必须真的传下去（2026-12-02 修）：writeHandoff 的 stamp 会在「上一个会话没变」时
+    //    直接复用旧文本 ⇒ 改了抽取逻辑却看不到效果，还以为是逻辑没生效（实测踩过：加了剥标签后
+    //    handoff 里旧标签依旧在）。同理 `--turns` 要映射到 `limit`（签名里叫 limit，不是 turns）。
+    const r = writeHandoff(dir, {
+      cwd, write: !!opt('write'), force: !!opt('force'),
+      limit: Number(opt('turns', undefined)) || undefined,
+    });
     if (!r.ok) { log(`交接：跳过（${r.reason}）`); break; }
     log(`交接：${r.turns} 轮 / 正文 ${r.chars} 字（含表头共 ${r.fileChars} 字｜源 ${r.label}）${opt('write') ? '｜已写入' : '｜仅预演（加 --write 才落盘）'}`);
     for (const line of String(r.text).split('\n')) log(line);

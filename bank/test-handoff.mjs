@@ -75,6 +75,8 @@ export function runHandoffTests({ ok, real }) {
   ok(oneLine('</thinking>正文在这里，够长够长够长。', 90) === '正文在这里，够长够长够长。', '孤立闭合标签被剥');
   ok(oneLine('<thinking 思维链泄露是智商降低还是退化', 90) === '思维链泄露是智商降低还是退化',
     '半截标签（无 `>`）被剥 —— 旧 handoff 里 `你：<thinking 思维链…` 的真实形态');
+  // ⚠️ 第二种标签名：2026-12-02 重生成 handoff 时当场抓到 `<thought Client 插件结构清楚了…`
+  ok(oneLine('<thought>Client 插件结构清楚了，可以开工。', 90) === 'Client 插件结构清楚了，可以开工。', '`<thought>` 同样被剥（第二种标签名）');
   const many = Array.from({ length: 8 }, (_, i) => ({ user: `第${i}轮问题：这里有二十来个字够不够凑一轮`, mine: `第${i}轮答复：也凑上二十来个字好让预算真的起作用`, at: i + 1 }));
   const hfSmall = formatHandoff(many, { limit: 5, chars: 120 });
   ok(hfSmall.rowChars <= 120 && hfSmall.turns < 5, `预算不够时从最旧丢轮（剩 ${hfSmall.turns} 轮 / ${hfSmall.rowChars} ≤ 120 字）`);

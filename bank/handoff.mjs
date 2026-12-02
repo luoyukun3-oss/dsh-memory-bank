@@ -9,17 +9,21 @@ import { clip, findTranscripts, nowIso, readJson, readRecords, textOf, writeText
 import { HANDOFF_CHARS, HANDOFF_TURNS } from './config-keys.mjs';
 
 /** 剥掉正文里漏进来的思考标签（2026-12-02 主人要求：handoff 注入里不许出现 `<thinking>`）。
- *  三种形态都要管（都是实测见过的）：
- *    ① `<thinking>…</thinking>` 整块（带内容一起删，别只删标签留下思考正文）；
- *    ② 孤立标签 `</thinking>` / `<thinking>`（模型截断时常见）；
- *    ③ **半截标签** `<thinking 内容…`（没有 `>`）—— 旧 handoff 里那条
- *       `你：<thinking 思维链泄露是…` 就是它：`oneLine` 把 `>` 当 Markdown 吃掉了，留下裸的 `<thinking`。
+ *  **标签名有两种**（都有实测来源）：
+ *    · `thinking` —— 主人 2026-11-21 原话「我记得你思考链格式是<thinking>有几次把这个格式都带出来了」；
+ *    · `thought`  —— 2026-12-02 用新代码重生成 handoff 时当场抓到：
+ *      `我：<thought Client 插件结构清楚了：…`（上一会话 session-13f2cb2a 的真实正文）。
+ *  **形态有三种**（都是实测见过的）：
+ *    ① `<tag>…</tag>` 整块（带内容一起删，别只删标签留下思考正文）；
+ *    ② 孤立标签 `</tag>` / `<tag>`（模型截断时常见）；
+ *    ③ **半截标签** `<tag 内容…`（没有 `>`）—— `oneLine` 会把 `>` 当 Markdown 吃掉，留下裸的 `<tag`。
  *  ⚠️ 第 ③ 条必须排在 `oneLine` 的 `[`*_>#]` 清洗**之前**跑，否则 `>` 先被吃掉就再也认不出来。
- *  ⚠️ 只剥标签、不判断"该不该剥"：正文里真讲标签的例子（教训页）走的是 `oneLine` 之外的路径，不受影响。 */
+ *  ⚠️ 只剥标签、不判断"该不该剥"：正文里真讲标签的例子走的是 `oneLine` 之外的路径，不受影响。 */
+const COT_NAME = '(?:thinking|thought)';
 const stripCot = (s) => String(s || '')
-  .replace(/<thinking[^>]*>[\s\S]*?<\/thinking>/gi, ' ')   // ① 整块
-  .replace(/<\/?thinking[^>]*>/gi, ' ')                     // ② 孤立标签
-  .replace(/<\/?thinking\b/gi, ' ')                         // ③ 半截（无 '>'）
+  .replace(new RegExp(`<${COT_NAME}[^>]*>[\\s\\S]*?<\\/${COT_NAME}>`, 'gi'), ' ')   // ① 整块
+  .replace(new RegExp(`<\\/?${COT_NAME}[^>]*>`, 'gi'), ' ')                          // ② 孤立标签
+  .replace(new RegExp(`<\\/?${COT_NAME}\\b`, 'gi'), ' ')                             // ③ 半截（无 '>'）
   .replace(/\s+/g, ' ')
   .trim();
 
