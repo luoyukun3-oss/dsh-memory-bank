@@ -8,6 +8,21 @@ import path from 'node:path';
 import { clip, findTranscripts, nowIso, readJson, readRecords, textOf, writeText, writeJson, zh } from './core.mjs';
 import { HANDOFF_CHARS, HANDOFF_TURNS } from './config-keys.mjs';
 
+/** 剥掉正文里漏进来的思考标签（2026-12-02 主人要求：handoff 注入里不许出现 `<thinking>`）。
+ *  三种形态都要管（都是实测见过的）：
+ *    ① `<thinking>…</thinking>` 整块（带内容一起删，别只删标签留下思考正文）；
+ *    ② 孤立标签 `</thinking>` / `<thinking>`（模型截断时常见）；
+ *    ③ **半截标签** `<thinking 内容…`（没有 `>`）—— 旧 handoff 里那条
+ *       `你：<thinking 思维链泄露是…` 就是它：`oneLine` 把 `>` 当 Markdown 吃掉了，留下裸的 `<thinking`。
+ *  ⚠️ 第 ③ 条必须排在 `oneLine` 的 `[`*_>#]` 清洗**之前**跑，否则 `>` 先被吃掉就再也认不出来。
+ *  ⚠️ 只剥标签、不判断"该不该剥"：正文里真讲标签的例子（教训页）走的是 `oneLine` 之外的路径，不受影响。 */
+const stripCot = (s) => String(s || '')
+  .replace(/<thinking[^>]*>[\s\S]*?<\/thinking>/gi, ' ')   // ① 整块
+  .replace(/<\/?thinking[^>]*>/gi, ' ')                     // ② 孤立标签
+  .replace(/<\/?thinking\b/gi, ' ')                         // ③ 半截（无 '>'）
+  .replace(/\s+/g, ' ')
+  .trim();
+
 /** 每轮用户话的**最大长度**。注入总预算是硬约束 ⇒ 逐轮先各自封顶，再按「最新优先」丢轮次。 */
 const USER_CAP = 100;
 /** 每轮我方小结的最大长度（取该轮**最后一段有正文的** assistant 消息的首句）。 */
@@ -63,7 +78,8 @@ export function pickTurns(recs, limit = HANDOFF_TURNS) {
       // 噪声与短确认都不开新轮次：既不占轮次位、也不打断上一轮的归属
       if (!noise && !thin) out.push({ user: text, mine: null, at: Number(r.time) || 0, turn: null });
     } else if (r.type === 'assistant/message') {
-      const t = textOf(r.data?.message?.content);
+      // ⚠️ 先剥思考标签再判空：只剩标签的消息（正文其实没写东西）应当算「无正文」，不该顶替上一段真结论
+      const t = stripCot(textOf(r.data?.message?.content));
       // 工具调用型（text 为空）⇒ 跳过，别把已经回填的正文冲成空
       if (!t || !out.length) continue;
       const last = out[out.length - 1];
@@ -78,7 +94,8 @@ export function pickTurns(recs, limit = HANDOFF_TURNS) {
  *  多路断句（句末标点 ∪ 换行 ∪ ——）⇒ 挑第一个非表格行 ⇒ 挑不出就返回空（不回退）。
  *  顺序铁律与表格判据的实测来由见 procedures.md。 */
 export function oneLine(text, cap) {
-  const s = String(text || '')
+  // ⚠️ stripCot 必须跑在 `[`*_>#]` 清洗之前：那一步会把 `>` 换成空格，半截标签就再也认不出来了。
+  const s = stripCot(String(text || ''))
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/⋉[^⋊]{0,12}⋊|⸜[^⸝]{0,16}⸝/g, ' ')   // 颜文字（留白，不是内容）
     .replace(/[（(][^）)]{0,8}[･ω･^_]{1,8}[^）)]{0,8}[）)]/g, ' ')

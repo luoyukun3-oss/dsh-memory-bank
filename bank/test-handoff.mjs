@@ -50,6 +50,17 @@ export function runHandoffTests({ ok, real }) {
     '第二轮配到**它自己的**答复（错位会在这里红：旧实现会配到上一轮的「继续往下看」）');
   ok(String(hturn[1].mine).includes('可以，但要注意'), '轮末的工具调用（无正文）不会清掉已回填的小结');
 
+  // ⚠️ 2026-12-02 主人要求：「删除思维链泄露的条目，或者以正确的思维链格式为主」。
+  //    handoff 是**注入层**，一条带标签的正文会被原样抄进开场上下文 ⇒ 必须在抽轮次时就剥。
+  //    下面这条守的是「剥完为空的消息不算正文」：否则一条只有标签的消息会把上一段的真结论顶掉。
+  const cotRecs = [
+    hrec('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '这问题先看看是怎么回事' }] }, 1),
+    hrec('assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '真结论：是条件写错了。' }] } }, 2),
+    hrec('assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '<thinking>只有思考没有正文</thinking>' }] } }, 3),
+  ];
+  const cotTurn = pickTurns(cotRecs, 3);
+  ok(cotTurn[0].mine === '真结论：是条件写错了。', '只有思考标签的消息不顶替前面的真结论（剥完为空 ⇒ 当无正文跳过）');
+
   console.log('== 3d3. 跨会话交接：摘要清洗与预算 ==');
   ok(!oneLine('主人，先把范围缩小 ⋉(･ω･)⋊ 我实测发现是条件永远为真。', 90).includes('⋉'), '颜文字被剥掉（它占字数不产信息）');
   ok(oneLine('六刀全下完了 模块 行数 域 --- --- --- bank.mjs 401', 90) === '', '整段就是一张表时返回空，**不回退到表本身**（兜底方向必须与判据同向）');
@@ -59,6 +70,11 @@ export function runHandoffTests({ ok, real }) {
   ok(oneLine('主人，我把能找的四条路都跑了一遍', 90) === '我把能找的四条路都跑了一遍', '全角逗号同样剥掉（真实数据就是全角）');
   ok(oneLine('主人 是的，这样也行', 90) === '是的，这样也行', '标点省略时也剥（「主人 是的，…」实测形态）');
   ok(oneLine('好，我把它读了一遍。第二句不该出现。', 90) === '我把它读了一遍。', '只取首句');
+  // ⚠️ 2026-12-02：注入层不许出现思考标签。三种形态都有真实来源（见 handoff.mjs 的 stripCot 注释）。
+  ok(oneLine('<thinking>我先查一下</thinking>查完了，它不剥标签。', 90) === '查完了，它不剥标签。', '整块思考标签连内容一起剥');
+  ok(oneLine('</thinking>正文在这里，够长够长够长。', 90) === '正文在这里，够长够长够长。', '孤立闭合标签被剥');
+  ok(oneLine('<thinking 思维链泄露是智商降低还是退化', 90) === '思维链泄露是智商降低还是退化',
+    '半截标签（无 `>`）被剥 —— 旧 handoff 里 `你：<thinking 思维链…` 的真实形态');
   const many = Array.from({ length: 8 }, (_, i) => ({ user: `第${i}轮问题：这里有二十来个字够不够凑一轮`, mine: `第${i}轮答复：也凑上二十来个字好让预算真的起作用`, at: i + 1 }));
   const hfSmall = formatHandoff(many, { limit: 5, chars: 120 });
   ok(hfSmall.rowChars <= 120 && hfSmall.turns < 5, `预算不够时从最旧丢轮（剩 ${hfSmall.turns} 轮 / ${hfSmall.rowChars} ≤ 120 字）`);
