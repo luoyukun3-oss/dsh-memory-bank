@@ -47,6 +47,24 @@
       "caution": "⚠️ ffmpeg/ffprobe **都不在 PATH**，且两份**版本代差很大** —— 遇到编解码怪问题先 `-version` 确认用的是哪一份。"
     },
     {
+      "id": "pull-media",
+      "name": "pull_media.py（链接 → 音频/视频）",
+      "triggers": [
+        "拉媒体",
+        "扒视频",
+        "取音频",
+        "yt-dlp",
+        "pull_media"
+      ],
+      "patterns": [
+        "(?:bilibili\\.com|b23\\.tv|youtu\\.be|youtube\\.com)/[^\\s\"'`]+"
+      ],
+      "label": "视频链接",
+      "note": "2026-12-02 建。触发词刻意收窄：只留低歧义的动作词 + 站点 URL 正则，避免抢 ffmpeg/下载 的提示位（MAX_HITS=1，本条目排在 download 之前 ⇒ 视频链接场景优先它）。",
+      "prompt": "· 用法：`python E:\\2\\_video_ears\\pull_media.py <url> --mode both`；只要音频 `--mode audio`（16k 单声道 wav，直接喂 `video_ears.py`），只要视频 `--mode video --quality 720`（喂 `_video_eyes\\video_frames.py` 抽帧）；`--list` 只列格式不下载；`--cookies-from-browser chrome` 应对需登录站点。",
+      "caution": "⚠️ 依赖 yt-dlp + ffmpeg；ffmpeg 不在 PATH，脚本内已兜底找 `E:\\2\\tools\\ffmpeg\\bin`。产物落 `_video_ears\\out\\_pulled\\`。"
+    },
+    {
       "id": "office",
       "name": "Office 库（本机缺 openpyxl/docx/pptx）",
       "triggers": [
