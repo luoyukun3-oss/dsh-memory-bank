@@ -334,12 +334,16 @@ test('真实 quickCue：Git 连续四轮仍提醒；同轮重复不刷屏', asyn
 })
 
 test('真实 quickCue：正文标签泄漏同轮只提示一次', async () => {
+  // ⚠️ 2026-12-03：判据文案改了（主人要求「给正确格式，别反复复述错误格式」），
+  //    断言从旧文案「思考链标签泄漏」改成新文案的稳定特征「正确形态」。
+  //    别把断言写回成会随措辞漂移的整句 —— 认「正确形态」这类结构性词。
+  const MARK = '正确形态'
   const h = await harness({ quickCueEnabled: true }, realQuickCue)
   h.assistant(1, '<thinking>这段不该给用户看</thinking>')
-  includes(await h.step(), '思考链标签泄漏')
+  includes(await h.step(), MARK)
   h.clock.advance(5000)
   h.assistant(1, '<thinking>再次泄漏</thinking>')
-  excludes(await h.step(), '思考链标签泄漏')
+  excludes(await h.step(), MARK)
 })
 
 test('等待 user-prompt hook 时新 quick 追加不会被 snapshot 清掉', async () => {
