@@ -117,7 +117,13 @@ class FloatBar:
 
         self.snap = None
         self.offline = True
-        self.sid = ""      # 最近一次 status 里拿到的会话 id（派单时带上，免去"猜会话"）
+        # 投递目标：**只认 host 报的 focus**（= 主人在前端正看着的会话）。
+        # ⚠️ 2026-12-03 翻车教训：原来这里记的是 status 里 `self.sid`，
+        #    而不带 sid 请求时 host 回退到「最后有事件的会话」——
+        #    主人正看着的会话若空闲，拿到的就是**另一个**会话 ⇒ 点 yes 投错了人。
+        #    现在 host 会明确回 `focus` 字段（由前端面板的 sessionId 报上来），优先用它。
+        self.sid = ""
+        self.focus = ""
         self._drag = (0, 0)
 
         # ⚠️ 2026-12-02 修「窗口一会闪一下」：宽度必须**固定**。
@@ -253,7 +259,12 @@ class FloatBar:
             self.others.configure(text="")
         else:
             s = snap.get("self") or {}
-            if s.get("sid"):
+            # 优先 focus（主人在看的），其次 self.sid（host 回退结果）
+            f = str(snap.get("focus") or "")
+            if f:
+                self.focus = f
+                self.sid = f
+            elif s.get("sid"):
                 self.sid = str(s["sid"])
             active = bool(s.get("active"))
             idle = s.get("idleSec")
@@ -305,11 +316,15 @@ class FloatBar:
             return
         ok = bool(r.get("ok"))
         err = str(r.get("error") or "")[:28]
+        # 回显真正投给了哪个会话（只看末 6 位，够区分且不占宽度）——
+        # 投错会话时主人一眼能看出来，不用再去翻日志。
+        got = str(r.get("sid") or body.get("sid") or "")
+        tag = ("→" + got[-6:]) if got else ""
         if kind == "send":
-            msg = "已唤醒" if ok else ("唤醒失败：" + err)
+            msg = ("已唤醒" + tag) if ok else ("唤醒失败：" + err)
         else:
-            msg = "已派单（下次出步注入）" if ok else ("派单失败：" + err)
-        log("POST %s ok=%s %s" % (path, ok, err))
+            msg = ("已派单" + tag) if ok else ("派单失败：" + err)
+        log("POST %s ok=%s target=%s %s" % (path, ok, got, err))
         self.root.after(0, lambda: self.text.configure(text=msg, fg=GREEN if ok else DIM))
         self.root.after(2500, self.poll_once)
 
