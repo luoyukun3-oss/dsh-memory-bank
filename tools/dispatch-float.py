@@ -58,13 +58,18 @@ GRAY = "#6b7280"
 BTN_BG = "#2a3038"
 
 QUICK = [
-    # 2026-12-02 主人要的：界面外点一下就能回「yes」/「继续」——
-    # 这两个不是命令，就是**回话**，派单注入后模型收到的就是这两个词。
-    ("yes", "yes"),
-    ("继续", "继续"),
-    ("tick", "跑一下 tick：node E:\\2\\_dsh_memory\\bank\\cli.mjs tick"),
-    ("待办", "看一下 todos.md 里有什么能做的，挑一件做完。"),
-    ("收件箱", "审一下联想收件箱：node E:\\2\\_dsh_memory\\bank\\cli.mjs dream-inbox list"),
+    # 2026-12-03 主人要求：「这两个（yes / 继续）要直接输入对话框，至少能直接唤醒你」。
+    #
+    # 所以按钮分两种语义，走**两个不同端点**：
+    #   send     -> /dsh-dispatch-panel/send，调 sessionController.prompt()，
+    #               会**显式恢复会话并新起一轮** ⇒ 空闲时也能把模型叫醒。
+    #   dispatch -> /dsh-dispatch-panel/dispatch，只把文本存进 pending，
+    #               等该会话**下一次出步**才注入 ⇒ 会话空闲时等于没反应（所以只用于干活指令）。
+    ("yes", "yes", "send"),
+    ("继续", "继续", "send"),
+    ("tick", "跑一下 tick：node E:\\2\\_dsh_memory\\bank\\cli.mjs tick", "dispatch"),
+    ("待办", "看一下 todos.md 里有什么能做的，挑一件做完。", "dispatch"),
+    ("收件箱", "审一下联想收件箱：node E:\\2\\_dsh_memory\\bank\\cli.mjs dream-inbox list", "dispatch"),
 ]
 
 
@@ -133,13 +138,13 @@ class FloatBar:
         self.others.pack(side="left", padx=(8, 8))
 
         self.btns = []
-        for label, cmd in QUICK:
+        for label, cmd, kind in QUICK:
             b = tk.Label(
                 wrap, text=label, bg=BTN_BG, fg=FG,
                 font=("Microsoft YaHei UI", 8), padx=6, pady=1, cursor="hand2",
             )
             b.pack(side="left", padx=(0, 4))
-            b.bind("<Button-1>", lambda e, c=cmd: self.dispatch(c))
+            b.bind("<Button-1>", lambda e, c=cmd, k=kind: self.dispatch(c, k))
             b.bind("<Enter>", lambda e, w=b: w.configure(bg="#39414d"))
             b.bind("<Leave>", lambda e, w=b: w.configure(bg=BTN_BG))
             self.btns.append(b)
