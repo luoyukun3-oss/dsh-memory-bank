@@ -112,8 +112,15 @@ class FloatBar:
         self.sid = ""      # 最近一次 status 里拿到的会话 id（派单时带上，免去"猜会话"）
         self._drag = (0, 0)
 
-        wrap = tk.Frame(self.root, bg=BG, padx=8, pady=4)
-        wrap.pack()
+        # ⚠️ 2026-12-02 修「窗口一会闪一下」：宽度必须**固定**。
+        #    原来窗口宽度跟着文字长度走（"在跑 · pwsh" ↔ "空闲 · 12s" 长度不同），
+        #    每次变宽变窄都会重设圆角区域（SetWindowRgn）⇒ 看起来在闪。
+        #    现在钉死 W，文字超长自己截断。
+        W, H = 330, 31
+        self.root.geometry("%dx%d" % (W, H))
+        wrap = tk.Frame(self.root, bg=BG, padx=8, pady=4, width=W, height=H)
+        wrap.pack_propagate(False)
+        wrap.pack(fill="both", expand=True)
 
         self.dot = tk.Canvas(wrap, width=10, height=10, bg=BG, highlightthickness=0)
         self.dot.pack(side="left", padx=(0, 6))
@@ -248,6 +255,8 @@ class FloatBar:
                 txt = "空闲（无活动）"
             else:
                 txt = "空闲 · %ss" % idle
+            if len(txt) > 14:                      # 固定宽度下截断，别把按钮挤出去
+                txt = txt[:13] + "…"
             self.dot.itemconfig(self.dot_id, fill=GREEN if active else YELLOW)
             self.text.configure(text=txt, fg=FG)
             n = len(snap.get("others") or [])
