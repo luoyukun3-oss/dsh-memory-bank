@@ -8,13 +8,16 @@
 - 圆点：绿 = 在跑（20 秒内有真干活事件），黄 = 空闲，灰 = DSH 没起来
 - 文字：正在跑的工具名 / 空闲秒数
 - 别处 N：其他活跃会话数（5 分钟内有活动）
-- 三个按钮：点一下就把预设指令派给「最近活跃的会话」
+- 按钮分两种（2026-12-03 起）：
+    yes / 继续  -> `/send`   **真·唤醒**：调 sessionController.prompt()，空闲会话也会被叫起来干活
+    tick / 待办 / 收件箱 -> `/dispatch` 只存 pending，等该会话下一次出步才注入（不烧 token）
 
 ## 数据从哪来
 
 `dsh-dispatch-panel` 插件（Host 半边）：
   GET  <origin>/dsh-dispatch-panel/status
-  POST <origin>/dsh-dispatch-panel/dispatch   {"text": "..."}
+  POST <origin>/dsh-dispatch-panel/dispatch   {"text": "..."}    只排队
+  POST <origin>/dsh-dispatch-panel/send       {"text": "...", "sid": "..."}   立刻发并唤醒
 
 **端口不写死**：DSH 每次重启 GUI 端口都会变（实测 63549 → 50384 → 51402），
 插件用 `ctx.webServer.getOrigin()` 把地址公告到
@@ -269,21 +272,45 @@ class FloatBar:
         self._apply_round()   # 文字长度变了 ⇒ 窗口宽度变了 ⇒ 圆角要重裁
         self.root.after(POLL_MS, self.poll_once)
 
-    # ---------------------------------------------------------------- 派单
-    def dispatch(self, cmd):
+    # ---------------------------------------------------------------- 派单 / 唤醒
+    def dispatch(self, cmd, kind="dispatch"):
+        """kind='send' 走真·唤醒（sessionController.prompt），'dispatch' 走 pending 注入。
+
+        ⚠️ 2026-12-03：send 放到**后台线程**里发。
+        冷会话要 resume，耗时可能几百毫秒到几秒；在主线程同步发会把 UI 卡住
+        （tkinter 单线程，主线程阻塞时整条窗拖不动、也不刷新）。
+        """
         origin = read_origin()
         if not origin:
-            self.text.configure(text="没有地址，无法派单", fg=DIM)
+            self.text.configure(text="没有地址，无法发送", fg=DIM)
             return
+        body = {"text": cmd}
+        if self.sid:
+            body["sid"] = self.sid   # 带上会话 id：不依赖 host 的回退逻辑，也不怕多会话
+        if kind == "send":
+            self.text.configure(text="发送中…", fg=FG)
+        threading.Thread(target=self._post, args=(origin, body, kind), daemon=True).start()
+
+    def _post(self, origin, body, kind):
+        """真的发请求（在后台线程里跑），结果回主线程刷 UI。"""
+        path = "/dsh-dispatch-panel/send" if kind == "send" else "/dsh-dispatch-panel/dispatch"
+        timeout = 20.0 if kind == "send" else 2.0
         try:
-            body = {"text": cmd}
-            if self.sid:
-                body["sid"] = self.sid   # 带上会话 id：不依赖 host 的回退逻辑，也不怕多会话
-            r = http_json(origin + "/dsh-dispatch-panel/dispatch", body)
-            ok = bool(r.get("ok"))
-            self.text.configure(text="已派单（下次出步注入）" if ok else "派单失败", fg=GREEN if ok else DIM)
-        except (urllib.error.URLError, OSError, ValueError):
-            self.text.configure(text="派单失败：连不上 DSH", fg=DIM)
+            r = http_json(origin + path, body, timeout=timeout)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            msg = "连不上 DSH" if kind == "send" else "派单失败：连不上 DSH"
+            log("POST %s 失败: %s" % (path, e))
+            self.root.after(0, lambda: self.text.configure(text=msg, fg=DIM))
+            self.root.after(2500, self.poll_once)
+            return
+        ok = bool(r.get("ok"))
+        err = str(r.get("error") or "")[:28]
+        if kind == "send":
+            msg = "已唤醒" if ok else ("唤醒失败：" + err)
+        else:
+            msg = "已派单（下次出步注入）" if ok else ("派单失败：" + err)
+        log("POST %s ok=%s %s" % (path, ok, err))
+        self.root.after(0, lambda: self.text.configure(text=msg, fg=GREEN if ok else DIM))
         self.root.after(2500, self.poll_once)
 
     def run(self):
