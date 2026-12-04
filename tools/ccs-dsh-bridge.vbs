@@ -1,6 +1,9 @@
-' ccs-dsh-bridge.vbs —— 静默启动 CC Switch → DSH 格式转换桥接（不弹黑窗）
-' 双击即可运行；也可以放到「启动」文件夹里开机自启。
-' 注意：wscript 的 PATH 里没有 node，所以必须写绝对路径。
+' ccs-dsh-bridge.vbs - silently start the CC Switch -> DSH format bridge
+' Double-click to run, or put a shortcut in the Startup folder.
+' NOTE: wscript has no node in PATH, so use an absolute path.
+' NOTE: keep this file ASCII-only. VBScript reads .vbs as ANSI, so UTF-8
+'       Chinese comments break parsing ("object required: 'sh'").
+
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
@@ -9,13 +12,13 @@ jsPath = scriptDir & "\ccs-dsh-bridge.js"
 nodeExe = "E:\2\_nodebin\node.exe"
 
 If Not fso.FileExists(nodeExe) Then
-  MsgBox "找不到 node.exe：" & nodeExe, 16, "ccs-dsh-bridge"
+  MsgBox "node.exe not found: " & nodeExe, 16, "ccs-dsh-bridge"
   WScript.Quit 1
 End If
 If Not fso.FileExists(jsPath) Then
-  MsgBox "找不到脚本：" & jsPath, 16, "ccs-dsh-bridge"
+  MsgBox "script not found: " & jsPath, 16, "ccs-dsh-bridge"
   WScript.Quit 1
 End If
 
-' 0 = 隐藏窗口，False = 不等待
+' 0 = hidden window, False = do not wait
 sh.Run """" & nodeExe & """ """ & jsPath & """", 0, False
