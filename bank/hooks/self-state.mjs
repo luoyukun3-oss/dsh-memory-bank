@@ -59,16 +59,45 @@ export function readSelfState(payload) {
     }
     if (!target) return '';
     const rows = JSON.parse(fs.readFileSync(target, 'utf8'))?.record?.rows;
-    const v = rows?.contextPressure?.val;
-    if (!v || !v.contextWindow) return '';
+    const cwd0 = path.resolve(payload.cwd || 'E:\\2');
+    // —— 读数兜底（2026-12-05，主人问「为什么经常探出 0 上下文」）——————————————
+    // 实测（会话 session-9ce8d54f，42 轮）：自身状态段只出现 25 次，其中 11 次是
+    //   `0%（0 / 1000K）`，另有约 17 次 val 缺失 ⇒ 整段消失。同一轮的硬约束出现 41 次
+    //   —— 两段在同一个 parts 数组里，本该同进同出，差出来的就是这里静默返回了空串。
+    // 根因不是 bug 而是**时序**：`contextPressure.val` 由 DSH 用**本轮**响应的 usage 回填，
+    //   而 user-prompt 只在「本轮第一次 pre-step」跑（lastTurn 变了才跑）⇒ 那一刻本轮
+    //   还没有 usage，读到的是上一轮遗留值或被清零的 0。11 条 0% 里有 8 条前序正是
+    //   `turn/start > agent/inbox/spliced > step/start > user/message`。
+    // ⇒ **0 不是事实，是「还没算出来」**。规则三条：
+    //   ① 有非零读数 → 照常显示，并写进 live/self-state.json 当缓存；
+    //   ② 读到 0／缺失 → 回退本会话上次非零读数，**必须带来源标记**（不许冒充当前值）；
+    //   ③ 连缓存都没有 → 整段不注入（保持静默，绝不编数字）。
+    const stFile = path.join(cwd0, '_dsh_memory', 'live', 'self-state.json');
+    let v = rows?.contextPressure?.val;
+    let stale = false;
+    if (!(v && v.contextWindow && v.pressureTokens > 0)) {
+      try {
+        const last = JSON.parse(fs.readFileSync(stFile, 'utf8'));
+        if (last && last.sid === sid && last.p > 0 && last.w > 0) {
+          v = { pressureTokens: last.p, contextWindow: last.w };
+          stale = true;
+        }
+      } catch {}
+    }
+    // ⚠️ `pressureTokens > 0` 这一条不能省（2026-12-05 实测漏过）：只判 `!v || !v.contextWindow`
+    //   时，`{pressureTokens:0, contextWindow:1000000}` 会一路走到显示成 `0%（0 / 1000K）`
+    //   —— 那正是主人看到的假数字。0 与「读不到」必须同等待遇：都不许当事实。
+    if (!v || !v.contextWindow || !(v.pressureTokens > 0)) return '';
     const pct = Math.round((v.pressureTokens / v.contextWindow) * 100);
     const k = (n) => (n >= 10000 ? Math.round(n / 1000) + 'K' : String(n));
     const turns = rows?.sessionStats?.val?.turns;
     let s = '[自身状态] 上下文 ' + pct + '%（' + k(v.pressureTokens) + ' / ' + k(v.contextWindow) + '）';
+    if (stale) s += '｜读数滞后（本轮 usage 未产生，取上一轮）';
     if (turns) s += '｜' + turns + ' 轮';
+    // 缓存非零读数，供下一轮读到 0／缺失时回退（只记本会话，sid 变了自然作废）
+    if (!stale) { try { fs.writeFileSync(stFile, JSON.stringify({ sid, p: v.pressureTokens, w: v.contextWindow, turns, at: Date.now() })); } catch {} }
     // 阈值报警（2026-10-19）：事实本身不动判断，只有越过红线才改变措辞 —— 让"需求"真的影响行为
     if (pct >= 80) s += ' ⚠️已过 80%，优先减负（先存档，少说两句）';
-    const cwd0 = path.resolve(payload.cwd || 'E:\\2');
     const repoDir = path.join(cwd0, '_dsh_memory', 'repos', slugOf(cwd0));
     // —— 经验对照（2026-10-19 选题 A）：阈值不是常数，而是「历史上出过事的位置」的投影。
     try {
