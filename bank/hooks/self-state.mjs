@@ -72,7 +72,12 @@ export function readSelfState(payload) {
     //   ① 有非零读数 → 照常显示，并写进 live/self-state.json 当缓存；
     //   ② 读到 0／缺失 → 回退本会话上次非零读数，**必须带来源标记**（不许冒充当前值）；
     //   ③ 连缓存都没有 → 整段不注入（保持静默，绝不编数字）。
-    const stFile = path.join(cwd0, '_dsh_memory', 'live', 'self-state.json');
+    // ⚠️ 缓存**按会话分文件**（2026-12-05 实测）：原先的 `live/self-state.json` 是单文件，
+    //   会被「最后说话的那个会话」覆盖 —— 本机同时开着 3 个会话，实测缓存里躺的是别人的
+    //   sid（session-87535641），于是本会话读到 0 时回退必然落空（sid 不匹配 ⇒ 返回空）。
+    //   分文件后互不干扰，回退才真的回退得到。
+    const stDir = path.join(cwd0, '_dsh_memory', 'live', 'self-state');
+    const stFile = path.join(stDir, (sid || 'unknown') + '.json');
     let v = rows?.contextPressure?.val;
     let stale = false;
     if (!(v && v.contextWindow && v.pressureTokens > 0)) {
@@ -95,7 +100,7 @@ export function readSelfState(payload) {
     if (stale) s += '｜读数滞后（本轮 usage 未产生，取上一轮）';
     if (turns) s += '｜' + turns + ' 轮';
     // 缓存非零读数，供下一轮读到 0／缺失时回退（只记本会话，sid 变了自然作废）
-    if (!stale) { try { fs.writeFileSync(stFile, JSON.stringify({ sid, p: v.pressureTokens, w: v.contextWindow, turns, at: Date.now() })); } catch {} }
+    if (!stale) { try { fs.mkdirSync(stDir, { recursive: true }); fs.writeFileSync(stFile, JSON.stringify({ sid, p: v.pressureTokens, w: v.contextWindow, turns, at: Date.now() })); } catch {} }
     // 阈值报警（2026-10-19）：事实本身不动判断，只有越过红线才改变措辞 —— 让"需求"真的影响行为
     if (pct >= 80) s += ' ⚠️已过 80%，优先减负（先存档，少说两句）';
     const repoDir = path.join(cwd0, '_dsh_memory', 'repos', slugOf(cwd0));
