@@ -214,7 +214,11 @@ ok(/（无：|\[ \]|\[x\]/.test(sec5), '第五节给出候选或明确的"无"',
 
 console.log('== 9. 评分与退场机制（i 分筛选 / prune 只移不删 / dry-run 不落笔） ==');
 const { bootstrapText, listItems, archiveItems } = await import('./bank.mjs');
-const boot = bootstrapText(real, { budget: 5000 });
+// budget 必须与真实注入预算对齐（INJECT_BUDGET = 8000，见 config-keys.mjs:13）。
+// 2026-12-05：这里原先写死 5000 —— 比真实小 3000，【故障速查】整段被挤掉，
+// 于是下面两条断言（i=5 留注入 / 按 i 降序）随数据涨十几个字就假红，
+// 而 `cli preview`（真实 8000）里该段一直完好。定性的证据见 todos.md 该条。
+const boot = bootstrapText(real, { budget: 8000 });
 ok(/故障速查·\d+\/\d+ 条（i≥4/.test(boot), '故障段标注了「按 i≥4 筛选」的口径',
   (boot.match(/故障速查·[^\n]*/) || [])[0] || '');
 const fseg = (boot.split('【故障速查')[1] || '').split('\n【')[0];
@@ -256,13 +260,35 @@ sweepRepo(real, { apply: false });
 ok(fs.readFileSync(path.join(real, 'pages', 'todos.md'), 'utf8') === beforeSweep, 'sweep 不带 apply 时不动文件');
 
 // 故障段必须按 i **降序**：截断只发生在段尾，低价值的必须先被牺牲（否则新加的条目最先丢）
+// 2026-12-05 改判据：原先写死「页面卡顿」「按钮点了一点反应」两个**具体标题**，
+//   一旦高价值条目变长把它们挤出配额就假红（当天真的红了两轮，逼我去翻数据）。
+//   改成用 listItems 的真实 i 值校验「降序」这个**不变量**，数据怎么变都成立；
+//   同时加一条「至少有一条 i=4 进得来」——它才是配额够不够用的哨兵。
 const fseg2 = (bootstrapText(real, { budget: 8000 }).split('【故障速查')[1] || '').split('\n【')[0];
 const frows = fseg2.split('\n').filter((l) => /^\s*\|/.test(l) && !/^\s*\|[\s:|-]+\|\s*$/.test(l) && !/症状/.test(l));
-const at5 = frows.findIndex((l) => /页面卡顿/.test(l));          // i=5
-const at4 = frows.findIndex((l) => /按钮点了一点反应/.test(l));   // i=4
-// 注：这条断言其实兼作「注入健康哨兵」—— 故障段配额有限，若高价值条目写得过长，
-// 会把 i=4 挤出去 ⇒ 它变红时先想「是不是我塞太满了 / 条目该精简了」，而不是改断言。
-ok(at5 >= 0 && at4 > at5, '故障段按 i 降序（i=5 排在 i=4 之前）', `i5@${at5} i4@${at4} 共${frows.length}条`);
+// ⚠️ 2026-12-05 踩坑：前缀匹配会**错配**——「CC Switch 报 400 reasoning…」与另一条
+//   「CC Switch 中转站路由时好时坏…」前 8 个字相同，套到了错的 i 上，凭空出现 5,4,5 的假降序。
+//   注入行首格本来就是**完整标题** ⇒ 先比全文相等，等不到才退到前缀兜底。
+const plainTitle = (s) => s.replace(/\*\*/g, '').replace(/[`★]/g, '').replace(/\s+/g, '').trim();
+const iOfRow = (line) => {
+  const cell = plainTitle(line.split('|')[1] || '');
+  if (!cell) return null;
+  const exact = items.find((x) => plainTitle(x.title) === cell);
+  if (exact) return exact.i;
+  const near = items.find((x) => {
+    const t = plainTitle(x.title);
+    return t && t.length >= 6 && cell.startsWith(t.slice(0, 10));
+  });
+  return near ? near.i : null;
+};
+const segI = frows.map(iOfRow);
+const knownI = segI.filter((n) => typeof n === 'number');
+const isDesc = knownI.every((n, k) => k === 0 || knownI[k - 1] >= n);
+ok(knownI.length >= 2 && isDesc, '故障段按 i 降序（高价值先出，低价值先被截）',
+  `i 序列 ${segI.join(',')}（可识别 ${knownI.length}/${frows.length} 条）`);
+// 哨兵：配额够不够 —— 至少得让 1 条 i=4 挤进来。它红时先想「是不是条目写太长了」，别先改断言。
+ok(knownI.includes(4), '故障段里至少有一条 i=4 进得来（配额哨兵）',
+  `i 序列 ${segI.join(',')} 共${frows.length}条`);
 
 console.log('== 11. 投递门：界面回填文本不该进 inbox（2026-09-18） ==');
 // 起因：dsh-todo-panel 的面板点条目会回填「继续做这条待办：<标题>」，措辞完整得像一条真待办，
