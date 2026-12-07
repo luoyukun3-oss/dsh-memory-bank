@@ -92,7 +92,12 @@ for (const k of Object.keys(groups)) {
   }
 }
 
-const esc = (s) => JSON.stringify(String(s ?? ''));
+// JSON.stringify 不会转义 U+2028/U+2029，但它们在 JS 字符串字面量里是行终止符
+// ⇒ 必须手动转成 \u2028 / \u2029，否则生成的 script 块会「字符串跨行」把后面内容吞进去
+// （2026-12-07 修：记忆正文里出现这两个字符时，星图整页白屏报 Invalid or unexpected token）
+const esc = (s) => JSON.stringify(String(s ?? ''))
+  .replace(/\u2028/g, '\\u2028')
+  .replace(/\u2029/g, '\\u2029');
 
 /** 标题清洗：去 markdown 记号、去日期前缀、压空白、截断 */
 function cleanTitle(raw, n) {
@@ -139,7 +144,7 @@ out.push('/* ===== 记忆银行星图数据（由 tools/star-map.mjs 生成，�
 out.push('const CLUSTERS = [');
 for (const c of CLUSTER_DEF) {
   const anchor = 'a_' + c.id;
-  out.push(`  { id: '${c.id}', name: '${c.name}', layer: ${c.layer}, ax: ${c.ax}, ar: ${c.ar}, spread: ${c.spread}, anchor: '${anchor}' },`);
+  out.push(`  { id: ${esc(c.id)}, name: ${esc(c.name)}, layer: ${c.layer}, ax: ${c.ax}, ar: ${c.ar}, spread: ${c.spread}, anchor: ${esc(anchor)} },`);
 }
 out.push('];');
 out.push('');
@@ -169,7 +174,7 @@ for (const c of CLUSTER_DEF) {
   out.push(`const ${varName} = [`);
   // 锚点节点
   const anchorKey = 'a_' + c.id;
-  out.push(`  N('「${c.name}」', ${c.layer}, '${c.type}', 13, .95, '', { key: ${esc(anchorKey)}, summary: '共 ${list.length} 条${c.tag}，星图展示前 ${picked.length} 条。', meta: [${esc(c.key)}, ${esc(list.length + ' 条')}] }),`);
+  out.push(`  N(${esc('「' + c.name + '」')}, ${c.layer}, ${esc(c.type)}, 13, .95, '', { key: ${esc(anchorKey)}, summary: ${esc('共 ' + list.length + ' 条' + c.tag + '，星图展示前 ' + picked.length + ' 条。')}, meta: [${esc(c.key)}, ${esc(list.length + ' 条')}] }),`);
   totalNodes++;
   anchors.push({ id: c.id, key: anchorKey });
   picked.forEach((d, i) => {
@@ -180,8 +185,8 @@ for (const c of CLUSTER_DEF) {
     const score = Math.max(.25, Math.min(1, .35 + len / 900));
     // 日期：让底部时间轴点击能真正过滤（见 dateOf 的注释）
     const dt = dateOf(d);
-    const dateField = dt ? `, date: '${dt}'` : '';
-    out.push(`  N(${esc(title)}, ${c.layer}, '${c.type}', ${size}, ${score.toFixed(2)}, '', { key: ${esc(key)}, summary: ${esc(clip(d.text, 160))}, body: ${esc(clip(d.text, 3000))}, title: ${esc(clip(d.title, 120))}, meta: [${esc(clip(d.page, 40))}]${dateField} }),`);
+    const dateField = dt ? `, date: ${esc(dt)}` : '';
+    out.push(`  N(${esc(title)}, ${c.layer}, ${esc(c.type)}, ${size}, ${score.toFixed(2)}, '', { key: ${esc(key)}, summary: ${esc(clip(d.text, 160))}, body: ${esc(clip(d.text, 3000))}, title: ${esc(clip(d.title, 120))}, meta: [${esc(clip(d.page, 40))}]${dateField} }),`);
     totalNodes++;
     if (dt) {
       datedCount++;
@@ -247,7 +252,9 @@ if (!tpl.includes('__STAR_DATA__')) {
   console.error('模板里没有 __STAR_DATA__ 占位符');
   process.exit(1);
 }
-const html = tpl.replace('__STAR_DATA__', out.join('\n'));
+// ⚠️ 必须用函数形式：数据里出现的 `$`（如反引号包着的 `$`）在 replace 的字符串参数里
+//    会被当成 $&、$`、$' 这类特殊替换序列，把模板内容整段插进来（2026-12-07 实测炸过一次）
+const html = tpl.replace('__STAR_DATA__', () => out.join('\n'));
 
 fs.writeFileSync(outFile, html, 'utf8');
 console.log('神经网络已生成: ' + outFile);
