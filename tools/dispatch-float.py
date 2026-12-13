@@ -24,6 +24,14 @@
   E:\\2\\_dsh_memory\\state\\dispatch-origin.json
 本程序每次轮询都重读这个文件，所以 DSH 重启后**不用重启悬浮窗**。
 
+## 鉴权（2026-12-13 加）
+
+DSH 0.3.0 起每个接口都要登录凭证，没带的一律 401（悬浮窗一直显示「离线」就是这个原因）。
+DSH 自己的登录凭证外部程序拿不到，所以插件另配了一把本机密钥，存在
+  E:\\2\\_dsh_memory\\state\\dispatch-key
+本程序每次请求都把它放进请求头 `x-dsh-dispatch-key`。
+⚠️ 这把密钥等于「能往会话里发指令」的权限：别打印、别外传。
+
 ## 操作
 
 - 左键拖动：挪位置（位置记在 state/dispatch-float-pos.json）
@@ -46,11 +54,21 @@ except Exception:
     ctypes = None
 
 ORIGIN_FILE = r"E:\2\_dsh_memory\state\dispatch-origin.json"
+KEY_FILE = r"E:\2\_dsh_memory\state\dispatch-key"
 POS_FILE = r"E:\2\_dsh_memory\state\dispatch-float-pos.json"
 LOG_FILE = r"E:\2\_dsh_memory\state\dispatch-float.log"
+KEY_HEADER = "x-dsh-dispatch-key"
 # 轮询间隔：800ms。原来 1500ms，主人反馈"延迟好高"（2026-12-02）——
 # 一次请求本地 HTTP 约 2~5ms，800ms 完全扛得住，视觉上就"跟手"了。
 POLL_MS = 800
+
+OFFLINE_TEXT = {
+    # key 与 _fetch 里算出的原因一一对应：三种连不上的原因和处置完全不同，别混成一句
+    "noaddr": "等待 DSH 公告地址…",
+    "nokey": "DSH 已启动，但没有密钥文件",
+    "unauthorized": "密钥与 DSH 不符，检查 dispatch-key",
+    "offline": "DSH 离线 / 连不上",
+}
 
 BG = "#1e222a"
 FG = "#e6e9ef"
@@ -85,6 +103,15 @@ def read_origin():
         return ""
 
 
+def read_key():
+    """读本机密钥（同理每次重读：密钥重新生成后不用重启悬浮窗）。读不到回空串。"""
+    try:
+        with open(KEY_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
 def log(msg):
     """写一行日志（排查「窗口到底建出来没有」用；pythonw 下没有控制台，只能落盘）。"""
     try:
@@ -97,8 +124,12 @@ def log(msg):
 
 def http_json(url, body=None, timeout=2.0):
     data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"content-type": "application/json"}
+    key = read_key()
+    if key:
+        headers[KEY_HEADER] = key   # ⚠️ 只放进请求头，绝不写日志
     req = urllib.request.Request(
-        url, data=data, headers={"content-type": "application/json"}
+        url, data=data, headers=headers
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -243,19 +274,28 @@ class FloatBar:
     def _fetch(self):
         origin = read_origin()
         snap = None
+        why = "noaddr" if not origin else "offline"
         if origin:
             try:
                 snap = http_json(origin + "/dsh-dispatch-panel/status", timeout=1.5)
+            except urllib.error.HTTPError as e:
+                snap = None
+                if e.code == 401:
+                    why = "nokey" if not read_key() else "unauthorized"
             except (urllib.error.URLError, OSError, ValueError):
                 snap = None
-        self.root.after(0, lambda: self._render(snap))
+        self.root.after(0, lambda: self._render(snap, why))
 
-    def _render(self, snap):
+    def _render(self, snap, why="offline"):
+        was_offline = self.offline
         self.snap = snap
         self.offline = snap is None
+        if snap is not None and was_offline:
+            # 从离线变在线时记一笔：pythonw 下没控制台，这是「到底连上没有」唯一的落盘证据
+            log("已连上 DSH %s" % read_origin())
         if snap is None:
             self.dot.itemconfig(self.dot_id, fill=GRAY)
-            self.text.configure(text="DSH 离线 / 地址未公告", fg=DIM)
+            self.text.configure(text=OFFLINE_TEXT.get(why, OFFLINE_TEXT["offline"]), fg=DIM)
             self.others.configure(text="")
         else:
             s = snap.get("self") or {}
@@ -308,6 +348,14 @@ class FloatBar:
         timeout = 20.0 if kind == "send" else 2.0
         try:
             r = http_json(origin + path, body, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            # 401 = 密钥不对或没有：单独提示，别混在「连不上」里
+            what = "唤醒失败" if kind == "send" else "派单失败"
+            msg = "未授权（" + ("没有密钥文件" if not read_key() else "密钥不对") + "），" + what
+            log("POST %s 失败: HTTP %s" % (path, e.code))
+            self.root.after(0, lambda: self.text.configure(text=msg, fg=DIM))
+            self.root.after(2500, self.poll_once)
+            return
         except (urllib.error.URLError, OSError, ValueError) as e:
             msg = "连不上 DSH" if kind == "send" else "派单失败：连不上 DSH"
             log("POST %s 失败: %s" % (path, e))
