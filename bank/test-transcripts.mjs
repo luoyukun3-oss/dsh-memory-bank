@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findTranscripts, transcriptHomes } from './core.mjs';
+import { findTranscripts, readRecords, transcriptHomes, transcriptKey } from './core.mjs';
 
 export function runTranscriptTests({ ok }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-ft-'));
@@ -57,6 +57,46 @@ export function runTranscriptTests({ ok }) {
   // 6. 不传第二参数时行为不变（向后兼容）
   const legacy = transcriptHomes();
   ok(Array.isArray(legacy), '不传 extra 时照样返回数组（默认的 harness home）', JSON.stringify(legacy.map((h) => h.replace(process.env.USERPROFILE || 'x', '~'))));
+
+  // ——— 7. Codex rollout（2026-12-15 兼容）———
+  // 造一个假 CODEX_HOME：同一天两个 rollout（父目录都是 2026/12/15 ⇒ 目录名会撞键）
+  const cxHome = path.join(tmp, 'codex');
+  const cxDir = path.join(cxHome, 'sessions', '2026', '12', '15');
+  fs.mkdirSync(cxDir, { recursive: true });
+  const cxRec = (timestamp, type, payload) => JSON.stringify({ timestamp, type, payload });
+  const mkRollout = (name, meta, msgs) => {
+    const f = path.join(cxDir, name);
+    fs.writeFileSync(f, [cxRec('2026-12-15T09:00:00.000Z', 'session_meta', meta), ...msgs].join('\n') + '\n');
+    return f;
+  };
+  const msgs = [
+    cxRec('2026-12-15T09:00:01.000Z', 'response_item', { type: 'message', role: 'developer', content: [{ type: 'input_text', text: '【下面这些记忆怎么用】hook 注入' }] }),
+    cxRec('2026-12-15T09:00:02.000Z', 'response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for E:\\2\n\n<INSTRUCTIONS>…' }] }),
+    cxRec('2026-12-15T09:00:03.000Z', 'response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '把背景换成视频' }] }),
+    cxRec('2026-12-15T09:00:04.000Z', 'response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '已换。' }] }),
+  ];
+  const cxUser = mkRollout('rollout-2026-12-15T09-00-00-aaaa.jsonl', { cwd: 'E:\\2', thread_source: 'user', source: 'vscode' }, msgs);
+  const cxUser2 = mkRollout('rollout-2026-12-15T10-00-00-bbbb.jsonl', { cwd: 'E:\\2', thread_source: 'user' }, msgs);
+  const cxGuard = mkRollout('rollout-2026-12-15T09-03-01-cccc.jsonl',
+    { cwd: 'E:\\2', thread_source: 'guardian_review', source: { subagent: { other: 'guardian' } } }, msgs);
+  const cxOther = mkRollout('rollout-2026-12-15T09-04-00-dddd.jsonl', { cwd: 'C:\\other', thread_source: 'user' }, msgs);
+  const prevHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = cxHome;
+  let cxList;
+  try { cxList = findTranscripts('E:\\2'); } finally {
+    if (prevHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = prevHome;
+  }
+  const cxFiles = cxList.map((x) => x.file);
+  ok(cxFiles.includes(cxUser) && cxFiles.includes(cxUser2), 'Codex rollout 被找到（按 session_meta.cwd 匹配）');
+  ok(!cxFiles.includes(cxGuard), '审批子代理线程（guardian_review）被跳过');
+  ok(!cxFiles.includes(cxOther), '别的仓库的 rollout 被 cwd 过滤掉');
+  ok(transcriptKey(cxUser) !== transcriptKey(cxUser2) && !transcriptKey(cxUser).includes(path.sep),
+    'Codex 的 key 用 rollout 文件名（同一天不撞键）', transcriptKey(cxUser));
+  ok(transcriptKey(fA) === 'sess-A', 'DSH 的 key 仍是会话目录名（行为不变）', transcriptKey(fA));
+  const cxRecs = readRecords(cxUser);
+  ok(cxRecs.length === 2 && cxRecs[0].type === 'user/message' && cxRecs[0].data.source.kind === 'user'
+    && cxRecs[0].data.content[0].text === '把背景换成视频' && cxRecs[1].type === 'assistant/message',
+    'readRecords 转成 DSH 形状，跳过 developer 与 AGENTS.md 注入', JSON.stringify(cxRecs.map((r) => r.type)));
 
   fs.rmSync(tmp, { recursive: true, force: true });
 }

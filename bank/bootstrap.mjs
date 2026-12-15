@@ -15,6 +15,10 @@ import fs from 'node:fs';
 import { tocInject, indexList, lessonIndex } from './inject-index.mjs';
 export { indexList, lessonIndex };                 // 索引进注入（2026-10-05 按域拆出）
 
+/** 故障速查段的段配额（字）：渲染与「段标题里的实际条数」必须用**同一个值**（原先两处各写 800/950，
+ *  标题说 5/57 而实际渲染 7 行 —— 2026-12-15 实测；同时 950 装不下 7 条 i=5 + 1 条 i=4，哨兵变红）。 */
+const FAULT_SEG_BUDGET = 1150;
+
 
 export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
   const meta = readJson(path.join(dir, 'bank.json'), {});
@@ -199,8 +203,7 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
     if (rows.trim()) {
       // 2026-11-05 用户拍板方案(c)：标题分子 = **段配额内实际渲染的行数**，而非通过筛选的条数。
       //   旧口径写 16/50，但段配额 800 字只能装下约 9 行 ⇒ 读者误以为全部高价值条目都在注入里。
-      //   算法：用 capSeg 相同的口径预截一次（故障段配额 800，见下方 SEG_BUDGET），数出真正留下的数据行。
-      const FAULT_SEG_BUDGET = 800;
+      //   算法：用 capSeg 相同的口径预截一次（配额取同一常量 FAULT_SEG_BUDGET），数出真正留下的数据行。
       const fsegTitle = `【故障速查·${fkept.length}/${fdata.length} 条（i≥4，其余按需召回）】`;
       const preview = cutText(fsegTitle + '\n' + rows, FAULT_SEG_BUDGET);
       const shown = preview.split('\n').filter((l) => /^\s*\|/.test(l) && !/^\s*\|[\s:|-]+\|\s*$/.test(l) && !/症状/.test(l)).length;
@@ -308,7 +311,10 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
     ['上次聊到哪', 600],   // 2026-09-22 新增：跨会话交接（只在 handoff.md 存在时出现）
     ['近期事件', 800],
     ['重要决策', 800],
-    ['故障速查', 950],   // 2026-10-05：实测 746 字 > 700 ⇒ 末尾 i=4 被截断（test「按 i 降序」变红）⇒ 用待办段省下的额度补
+    ['故障速查', FAULT_SEG_BUDGET],   // 2026-10-05：实测 746 字 > 700 ⇒ 末尾 i=4 被截断（test「按 i 降序」变红）⇒ 用待办段省下的额度补
+                          // 2026-12-15：950 → 1150。i=5 已涨到 7 条（合计 862 字）⇒ 950 装不下第一条 i=4（186 字，
+                          //   累计 1083）⇒ 配额哨兵「至少一条 i=4 进得来」变红。抬到 1150 后实渲染 8 行（7×i5 + 1×i4），
+                          //   总注入 7414 → 7570，仍在 INJECT_BUDGET=8000 内（tail 段未受挤）。
                           // 2026-12-05：800 → 950。当天 i=5 有 6 条（新增两条 400 排障），600+ 字刚好把 i=4 全饿死。
                           //   我先把两条 400 条目从 1200/1800 字压到 133/144 才腾出 7 条的空间，仍差 22 字 ⇒ 抬 150。
                           //   上限依据：总注入实测 7622，抬完 ≈7772，仍在 INJECT_BUDGET=8000 内。

@@ -299,7 +299,7 @@ export function tokenize(text) {
 
 // ---------------------------------------------------------------- 会话日志读取
 // 2026-11-09 按域拆到 core-transcript.mjs（core 原 509/510 逼近红线）——这里只转发，接口不变。
-export { MAGIC, decompressAll, readRecords, textOf, transcriptHomes, findTranscripts } from './core-transcript.mjs';
+export { MAGIC, decompressAll, readRecords, textOf, transcriptHomes, findTranscripts, transcriptKey } from './core-transcript.mjs';
 
 /**
  * 行数预算检查（架构红线，2026-09-18 借自 dsh-pet）。

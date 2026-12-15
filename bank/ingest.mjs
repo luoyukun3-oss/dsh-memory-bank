@@ -2,7 +2,7 @@
 // Memory Bank · ingest —— 从 bank.mjs 拆出（2026-09-22）
 //   ⚠️ 本文件**不许 import bank.mjs**（那会循环依赖）；只依赖 node 标准库 + ./core.mjs + 同层模块。
 // ============================================================================
-import { BANK, clip, day, findTranscripts, fingerprint, nowIso, readJson, readRecords, readText, textOf, writeJson, writeText, zh } from './core.mjs';
+import { BANK, clip, day, findTranscripts, fingerprint, nowIso, readJson, readRecords, readText, textOf, transcriptKey, writeJson, writeText, zh } from './core.mjs';
 import { indexDocs, reindexPage } from './index.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -150,7 +150,8 @@ export function ingest(dir, { transcript, cwd, full = false } = {}) {
 
   for (const { file } of list.slice(0, full ? 999 : 5)) {
     if (!fs.existsSync(file)) continue;
-    const key = path.basename(path.dirname(file));
+    // ⚠️ 2026-12-15：Codex rollout 的父目录是日期（YYYY/MM/DD），用目录名会撞键 ⇒ 统一走 transcriptKey
+    const key = transcriptKey(file);
     // —— 指纹跳过（2026-11-09）：文件 size+mtime 没变就跳过解压。
     //    `handoff` 早就有这个优化（stamp 记 文件名:size:mtime，把"47/48 次白干"压到 0），
     //    ingest 一直缺 —— 它每次都解压最近 5 个会话（实测 12 MB / 1.4 万条记录），
@@ -281,7 +282,7 @@ export function ingest(dir, { transcript, cwd, full = false } = {}) {
       }
       pending.push({ id: `journal/${key}/${u.time}`, kind: 'journal', page: jf.replace(BANK, ''), title: `用户 ${zh(new Date(Number(u.time)))}`, text: t });
     }
-    for (const a of assistants.slice(-6)) lines.push(`- [助手·轮${a.turn}] ${clip(a.text, 200)}`);
+    for (const a of assistants.slice(-6)) lines.push(`- [助手${a.turn == null ? '' : '·轮' + a.turn}] ${clip(a.text, 200)}`);
     if (tools.length) lines.push(`- 工具：${Object.entries(tools.reduce((m, t) => ((m[t] = (m[t] || 0) + 1), m), {})).map(([k, v]) => `${k}×${v}`).join('、')}`);
     writeText(jf, lines.join('\n') + '\n');
     indexDocs(dir, pending);

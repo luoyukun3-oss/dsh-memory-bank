@@ -44,6 +44,16 @@ export function decompressAll(buffer) {
 //   它们不是主人发言，摄入进来会被当成"用户说了什么"误抓。
 const isZstd = (buf) => buf.length >= 4 && buf.readUInt32LE(0) === 0xFD2FB528;
 const isCodexFile = (name) => /^rollout-.*\.jsonl(\.zst)?$/i.test(name);
+// 实测（2026-12-15）：Codex 把系统文本也塞进 role=user（AGENTS.md／<environment_context>／Referenced chats／Files mentioned／node_repl 崩溃通知）—— 都不是主人发言
+const CODEX_USER_NOISE = /^(# AGENTS\.md instructions for |<environment_context>|## Referenced chats with Codex:|# Files mentioned by the user:|node_repl kernel exited unexpectedly)/i;
+
+/** 会话身份键：DSH 用会话目录名（sessionId），Codex rollout 用**文件名** ——
+ *  Codex 的父目录是日期（YYYY/MM/DD），同一天多个 rollout 会撞键。 */
+export function transcriptKey(file) {
+  const base = path.basename(String(file || ''));
+  if (isCodexFile(base)) return base.replace(/\.zst$/i, '').replace(/\.jsonl$/i, '');
+  return path.basename(path.dirname(String(file || '')));
+}
 
 function codexToDsh(rec) {
   if (!rec || rec.type !== 'response_item') return null;
@@ -57,7 +67,7 @@ function codexToDsh(rec) {
   }
   const text = parts.join('\n').trim();
   if (!text) return null;
-  if (role === 'user' && /^# AGENTS\.md instructions for /i.test(text)) return null;
+  if (role === 'user' && CODEX_USER_NOISE.test(text)) return null;
   const time = Date.parse(rec.timestamp) || 0;
   if (role === 'user') {
     return { type: 'user/message', time, data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } };
@@ -121,14 +131,21 @@ export function findCodexRollouts(cwd) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
       else if (isCodexFile(e.name)) {
-        let metaCwd = '';
+        let m = null;
         try {
           const j = JSON.parse(headLine(p));
-          if (j && j.type === 'session_meta') metaCwd = j.payload?.cwd || '';
+          if (j && j.type === 'session_meta') m = j.payload || {};
         } catch {}
-        if (want && metaCwd && path.resolve(metaCwd).toLowerCase() !== want) continue;
+        if (m) {
+          // ⚠️ 审批/子代理线程（实测 32 个 rollout 里 23 个是 thread_source=guardian_review）：
+          //   user 消息是系统喂的「The following is the Codex agent history…」、assistant 只回
+          //   {"outcome":"allow"} —— 当主人发言摄入只会污染 inbox，直接跳过整个线程。
+          const src = m.source;
+          if ((m.thread_source && m.thread_source !== 'user') || (src && typeof src === 'object' && src.subagent)) continue;
+          if (want && m.cwd && path.resolve(m.cwd).toLowerCase() !== want) continue;
+        }
         const st = fs.statSync(p);
-        out.push({ file: p, size: st.size, mtime: st.mtimeMs, dirName: path.basename(path.dirname(p)), kind: 'codex' });
+        out.push({ file: p, size: st.size, mtime: st.mtimeMs, dirName: transcriptKey(p), kind: 'codex' });
       }
     }
   };

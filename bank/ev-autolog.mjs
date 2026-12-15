@@ -12,7 +12,7 @@
 //   ③ **失败不抛**：tick 的 step() 会兜，但这里也自己兜一层 —— 记账模块不该拖垮收尾流程。
 //   ④ **不写 md**：只进库。md 是"人读的叙事"，库是"机器查的结构"，两者先不要互相污染。
 // ============================================================================
-import { findTranscripts, readRecords, readJson, writeJson, textOf } from './core.mjs';
+import { findTranscripts, readRecords, readJson, writeJson, textOf, transcriptKey } from './core.mjs';
 import { linkEntities, openDb } from './evstore.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,7 +30,7 @@ const clip = (s, n) => {
  * @returns {{skip:boolean, fp:string|null, key:string}}
  */
 export function evShouldSkip(dir, file) {
-  const key = path.basename(path.dirname(file));
+  const key = transcriptKey(file);
   let st;
   try { st = fs.statSync(file); } catch { return { skip: false, fp: null, key }; }
   const fp = `${st.size}:${st.mtimeMs}`;

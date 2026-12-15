@@ -11,7 +11,7 @@
 //   因为 ingest 先跑而误判「已完成」，事件永不落库。
 // ============================================================================
 import path from 'node:path';
-import { clip, day, fingerprint, nowIso, readJson, readText, writeJson, writeText } from './core.mjs';
+import { clip, day, fingerprint, nowIso, readJson, readText, transcriptKey, writeJson, writeText } from './core.mjs';
 import { INBOX_GATE, scoreCandidate } from './ingest.mjs';   // 复用现有判据，绝不另写一套
 import { LIMITS, str } from './extract-prompt.mjs';
 
@@ -26,8 +26,8 @@ export const cursorPath = (dir) => path.join(dir, 'state', CURSOR_FILE);
 export function readCursor(dir) { return readJson(cursorPath(dir), {}); }
 /** 写游标（记账不拖垮主流程；返回是否写成功） */
 export function saveCursor(dir, cur) { try { writeJson(cursorPath(dir), cur); return true; } catch { return false; } }
-/** 会话身份：取日志目录名（sessionId），比绝对路径稳（换机器/换盘符都不变） */
-export function cursorKey(transcriptFile) { return path.basename(path.dirname(String(transcriptFile || ''))); }
+/** 会话身份：DSH 取日志目录名（sessionId）、Codex rollout 取文件名 —— 见 core-transcript 的 transcriptKey */
+export function cursorKey(transcriptFile) { return transcriptKey(transcriptFile); }
 
 
 /** 候选 → inbox 行（沿用现有格式 `- <日期> [<页>] <内容>`，方括号里加 `·LLM` 标来源） */
