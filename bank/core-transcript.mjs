@@ -8,6 +8,7 @@
 //   只依赖 node 标准库（fs / path / zlib），不 import core.mjs（避免循环依赖）。
 // ============================================================================
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
@@ -35,13 +36,103 @@ export function decompressAll(buffer) {
 }
 
 
-export function readRecords(transcriptPath) {
-  const text = decompressAll(fs.readFileSync(transcriptPath)).toString('utf8');
-  const out = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch {}
+// ---------------------------------------------------------------- Codex rollout（2026-12-15 兼容）
+// Codex CLI 的会话落在 %USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl(.zst)，
+// 每行 {timestamp, ordinal, type, payload}。这里把它转成 bank 认的 DSH 记录形状：
+//   payload.type === 'message' + role=user/assistant → user/message、assistant/message
+//   developer/system 消息（含 hook 注入的 additionalContext）与 AGENTS.md 注入**都跳过** ——
+//   它们不是主人发言，摄入进来会被当成"用户说了什么"误抓。
+const isZstd = (buf) => buf.length >= 4 && buf.readUInt32LE(0) === 0xFD2FB528;
+const isCodexFile = (name) => /^rollout-.*\.jsonl(\.zst)?$/i.test(name);
+
+function codexToDsh(rec) {
+  if (!rec || rec.type !== 'response_item') return null;
+  const p = rec.payload || {};
+  if (p.type !== 'message') return null;
+  const role = p.role;
+  if (role !== 'user' && role !== 'assistant') return null;
+  const parts = [];
+  for (const c of p.content || []) {
+    if (c && typeof c.text === 'string' && c.text) parts.push(c.text);
   }
+  const text = parts.join('\n').trim();
+  if (!text) return null;
+  if (role === 'user' && /^# AGENTS\.md instructions for /i.test(text)) return null;
+  const time = Date.parse(rec.timestamp) || 0;
+  if (role === 'user') {
+    return { type: 'user/message', time, data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } };
+  }
+  return { type: 'assistant/message', time, data: { message: { content: [{ type: 'text', text }] } } };
+}
+
+export function readRecords(transcriptPath) {
+  const raw = fs.readFileSync(transcriptPath);
+  const text = (isZstd(raw) ? decompressAll(raw) : raw).toString('utf8');
+  const lines = text.split('\n');
+  let first = null;
+  for (const l of lines) {
+    if (!l.trim()) continue;
+    try { first = JSON.parse(l); } catch { first = null; }
+    break;
+  }
+  const isCodex = !!(first && (first.type === 'session_meta' || (first.payload && first.timestamp && !first.data)));
+  const out = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let j;
+    try { j = JSON.parse(line); } catch { continue; }
+    if (isCodex) { const c = codexToDsh(j); if (c) out.push(c); continue; }
+    out.push(j);
+  }
+  return out;
+}
+
+/** 读 Codex rollout 第一行（只读文件头；.zst 才整份解压） */
+function headLine(file) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(65536);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const b = buf.subarray(0, n);
+    if (isZstd(b)) return decompressAll(fs.readFileSync(file)).toString('utf8').split('\n')[0];
+    return b.toString('utf8').split('\n')[0];
+  } catch { return ''; }
+}
+
+/** Codex 的会话（按 session_meta.cwd 过滤；读不到 cwd 时保留） */
+export function findCodexRollouts(cwd) {
+  const out = [];
+  const want = cwd ? path.resolve(cwd).toLowerCase() : '';
+  const homes = [];
+  const add = (p) => {
+    if (!p) return;
+    const n = path.resolve(p).replace(/[\\/]+$/, '');
+    if (homes.includes(n)) return;
+    try { if (fs.statSync(n).isDirectory()) homes.push(n); } catch {}
+  };
+  add(process.env.CODEX_HOME);
+  if (process.env.USERPROFILE) add(path.join(process.env.USERPROFILE, '.codex'));
+  else if (process.env.HOME) add(path.join(os.homedir(), '.codex'));
+  const walk = (d) => {
+    let es = [];
+    try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (isCodexFile(e.name)) {
+        let metaCwd = '';
+        try {
+          const j = JSON.parse(headLine(p));
+          if (j && j.type === 'session_meta') metaCwd = j.payload?.cwd || '';
+        } catch {}
+        if (want && metaCwd && path.resolve(metaCwd).toLowerCase() !== want) continue;
+        const st = fs.statSync(p);
+        out.push({ file: p, size: st.size, mtime: st.mtimeMs, dirName: path.basename(path.dirname(p)), kind: 'codex' });
+      }
+    }
+  };
+  for (const h of homes) walk(path.join(h, 'sessions'));
   return out;
 }
 
@@ -85,5 +176,7 @@ export function findTranscripts(cwd, extraHomes) {
   for (const home of transcriptHomes(extraHomes)) walk(path.join(home, 'sessions'));
   // 目录名形如 --E-2--：优先匹配当前仓库，匹配不到就全部返回（由调用方过滤）
   const matched = out.filter((o) => o.dirName.toLowerCase().includes(slug.replace(/^--|--$/g, '')));
-  return (matched.length ? matched : out).sort((a, b) => b.mtime - a.mtime);
+  const dsh = matched.length ? matched : out;
+  const codex = findCodexRollouts(cwd);
+  return [...dsh, ...codex].sort((a, b) => b.mtime - a.mtime);
 }
