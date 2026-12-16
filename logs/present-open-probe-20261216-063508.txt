@@ -1,0 +1,32 @@
+== dsh present.open probe ==
+time: 2026-12-16T06:35:08.445Z
+session: session-a7c3abc5-359a-4ca5-a5c6-ccc417f8773b
+seq: 1099  index: 0
+
+-- session file --
+C:\Users\admin\.dsh\sessions\--E-2--\session-a7c3abc5-359a-4ca5-a5c6-ccc417f8773b\session.v4.jsonl.zstd
+events in file: 1299
+target type: deliverables/presented
+target time: 2026-12-14T11:31:23.748Z
+isPresentedData: true
+data keys: turn,callId,files
+turn: 8  callId: call_30a8c8dd49f74f43aff83766  files: 1
+files[0]: {"path":"E:\\2\\_dl\\ChatGPT-26.1209.5187.0-x64.msix","description":"Codex 桌面版安装包（msix，OpenAI.Codex 26.1209.5187.0 x64，737.9 MB，字节数与官方一致）"}
+isPresentedFile: true
+stat: exists, 773705386 bytes, 2026-12-14T10:10:51.963Z
+
+-- environment --
+DSH processes:
+26520	2026/12/16 11:55:37	"E:\新建文件夹 (3)\DeepSeek Harness.exe" 
+18252	2026/12/16 11:55:37	"E:\新建文件夹 (3)\DeepSeek Harness.exe" --type=gpu-process --user-data-dir="C:\Users\admin\AppData\Roaming\@deepse
+45784	2026/12/16 11:55:37	"E:\新建文件夹 (3)\DeepSeek Harness.exe" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=zh-C
+11240	2026/12/16 11:55:37	"E:\新建文件夹 (3)\DeepSeek Harness.exe" --type=renderer --user-data-dir="C:\Users\admin\AppData\Roaming\@deepseek-
+17632	2026/12/16 11:55:38	"E:\新建文件夹 (3)\DeepSeek Harness.exe" --expose-internals "E:\新建文件夹 (3)\resources\app.asar\dsh\node_modules\@deep
+24808	2026/12/16 11:55:53	"E:\新建文件夹 (3)\DeepSeek Harness.exe" --type=utility --utility-sub-type=audio.mojom.AudioService --lang=zh-CN --
+17756	2026/12/16 14:35:07	"E:\新建文件夹 (3)\DeepSeek Harness.exe" "E:\新建文件夹 (3)\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh-subproc
+port 50816 /api/present.host -> {"status":401,"body":"unauthorized"}
+dsh-main err logs: (none — 当前宿主不是带日志启动的)
+
+-- verdict --
+file exists: true
+文件存在 → 404 分支被排除；500 只能来自 readEvent(冷读) / scopeOf / stat / openVerified / desktopFiles.open 抛出的非 404 错误
