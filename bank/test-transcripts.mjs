@@ -19,7 +19,8 @@ export function runTranscriptTests({ ok }) {
     const dir = path.join(tmp, name, 'sessions', slug, sid);
     fs.mkdirSync(dir, { recursive: true });
     const f = path.join(dir, 'session.v9.jsonl.zstd');
-    fs.writeFileSync(f, Buffer.alloc(16, 7));
+    const cwd = slug === '--E-2--' ? 'E:\\2' : 'C:\\other';
+    fs.writeFileSync(f, JSON.stringify({ type: 'session', id: sid, cwd }) + '\n');
     return f;
   };
   const rootA = path.join(tmp, 'rootA');
@@ -38,7 +39,9 @@ export function runTranscriptTests({ ok }) {
   const files = list.map((x) => x.file);
   ok(files.includes(fA), 'A 根里的会话被找到');
   ok(files.includes(fB), 'B 根里的会话被找到（这就是修复点）');
-  ok(list.some((x) => x.file === other), '不匹配 slug 时退回全部（原行为不变）');
+  ok(!files.includes(other), '有多个仓库时只发现当前仓库的会话');
+  ok(findTranscripts(path.join(tmp, 'missing'), [rootA, rootB]).length === 0,
+    '仓库不存在时保持空列表，不读取相邻仓库的日志');
   ok(list.every((x) => typeof x.dirName === 'string' && x.mtime > 0 && x.size > 0),
     '返回结构不变（file/size/mtime/dirName）');
 

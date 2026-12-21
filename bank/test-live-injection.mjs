@@ -87,7 +87,7 @@ async function harness(config = {}, dependency = quickCue) {
       list.push(fn)
       listeners.set(name, list)
     },
-    workingDirectory: { get: () => root },
+    workingDirectory: { get: session => session.cwd || root },
     logger: { warn: value => warnings.push(value), info() {} },
   }
   function spawn(_node, argv, options) {
@@ -130,14 +130,14 @@ async function harness(config = {}, dependency = quickCue) {
     quickCueMinIntervalMs: 5000, quickCueMaxPerTurn: 3,
     ...config,
   })
-  const session = { id: 'session-test' }
+  const session = { id: 'session-test', ...config.testSession }
   const emit = (name, ...values) => { for (const fn of listeners.get(name) || []) fn(...values) }
   emit('session/created', session)
   const pre = listeners.get('agent/pre-step')
   assert.equal(pre?.length, 1, '必须执行真实 apply 注册的 pre-step 监听器')
   async function step(turn = 1, kind = 'enter', options = {}) {
     const decision = kind === 'enter' ? { kind, messages: options.invalidMessages ? {} : [] } : { kind }
-    const messages = options.prompt ? [{ role: 'user', content: [{ type: 'text', text: options.prompt }] }] : []
+    const messages = options.messages ?? (options.prompt ? [{ role: 'user', content: [{ type: 'text', text: options.prompt }] }] : [])
     const result = await pre[0]({ agent: session, turn, step: 2, messages }, async () => decision)
     if (!options.allowWarning) assert.equal(warnings.length, 0, warnings.join('\n'))
     return result
@@ -155,10 +155,10 @@ async function harness(config = {}, dependency = quickCue) {
     })
   }
   function hook(script) { return jobs.filter(j => j.script === script) }
-  await step() // 初始化开场，后续断言只检查轮内消息。
+  if (!config.testSkipFirst) await step()
   await flush()
   assert.equal(clock.timers.size, 0, '初始化后不能遗留定时器')
-  return { step, assistant, tool, hook, clock, jobs, warnings }
+  return { step, assistant, tool, hook, clock, jobs, warnings, session, emit }
 }
 function textOf(result) {
   return (result.messages || []).flatMap(m => m.content || []).map(b => b.text || '').join('\n')
@@ -411,6 +411,125 @@ test('mid backlog B 尚未启动时新 C 到达，起任务合并 B+C 不丢 B',
   next.finish('RECALL:BC')
   await flush()
   includes(await h.step(), 'RECALL:BC')
+})
+
+
+test('DSH 子会话、工作区外会话均不触发开场、提问、轮内召回或收尾', async () => {
+  for (const testSession of [{ delegationDepth: 1 }, { parentSession: 'parent' }, { cwd: path.dirname(root) }]) {
+    const h = await harness({ testSession, midRecallEnabled: true, quickCueEnabled: true })
+    h.tool(2)
+    h.assistant(2, 'CUE:git')
+    const r = await h.step(2, 'enter', { prompt: '演示问题' })
+    h.emit('agent/turn-stopping', { agent: h.session })
+    assert.equal(h.jobs.length, 0)
+    assert.equal(textOf(r), '')
+  }
+})
+
+test('DSH 子目录开场、提问、工具结果、收尾共用实际目录，无预写交接', async () => {
+  const cwd = path.join(root, 'project')
+  const h = await harness({ testSession: { cwd }, midRecallEnabled: true })
+  await h.step(2, 'enter', { prompt: '测试正文' })
+  h.tool(2)
+  h.emit('agent/turn-stopping', { agent: h.session })
+  for (const script of ['session-start.mjs', 'user-prompt.mjs', 'mid-recall.mjs']) {
+    assert.equal(h.hook(script)[0].payload.cwd, cwd)
+  }
+  const cli = h.hook('cli.mjs')
+  assert.equal(cli.length, 1)
+  assert.equal(cli[0].argv[1], 'tick')
+  assert.equal(cli[0].argv.at(-1), cwd)
+})
+
+test('DSH 首步拒绝保留开场和召回，续聊识别，重复进入只成功一次', async () => {
+  const h = await harness({ testSkipFirst: true })
+  await h.step(4, 'reject', { prompt: '请继续处理' })
+  includes(await h.step(4), 'BOOT')
+  excludes(await h.step(4), 'BOOT')
+  assert.equal(h.hook('session-start.mjs').length, 1)
+  assert.equal(h.hook('session-start.mjs')[0].payload.source, 'resume')
+  assert.equal(h.hook('user-prompt.mjs').length, 1)
+})
+
+test('DSH 最后一条插件消息不能覆盖真实提问', async () => {
+  const msg = (kind, text) => ({ role: 'user', source: { kind }, content: [{ type: 'text', text }] })
+  const h = await harness()
+  await h.step(2, 'enter', { messages: [msg('user', '真正的提问'), msg('plugin:demo', '插件内容'), msg('schedule', '提醒')] })
+  assert.equal(h.hook('user-prompt.mjs')[0].payload.prompt, '真正的提问')
+})
+
+test('DSH 上轮助手积压 A，新用户 B 在新轮首步只收到 B', async () => {
+  const h = await harness({ quickCueEnabled: true })
+  h.assistant(1, 'CUE:backup')
+  h.emit('session/event', h.session, { type: 'user/message',
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'CUE:archive' }] } })
+  const sent = await h.step(2)
+  includes(sent, 'QUICK:archive')
+  excludes(sent, 'QUICK:backup')
+  excludes(await h.step(2), 'QUICK:archive')
+})
+
+test('DSH 已就绪提示在长时间暂停后过期，新提示仍正常送达', async () => {
+  const h = await harness({ quickCueEnabled: true, midRecallEnabled: true })
+  h.assistant(1, 'CUE:backup')
+  h.tool(1)
+  h.hook('mid-recall.mjs')[0].finish('STALE')
+  await flush()
+  h.clock.advance(86400000)
+  const sent = await h.step(1)
+  excludes(sent, 'QUICK:backup')
+  excludes(sent, 'STALE')
+  h.assistant(1, 'CUE:backup')
+  includes(await h.step(1), 'QUICK:backup')
+})
+
+test('DSH 目录改变时清除在途结果和旧轮缓存', async () => {
+  const h = await harness({ midRecallEnabled: true })
+  h.tool(1)
+  const late = h.hook('mid-recall.mjs')[0]
+  h.session.cwd = path.join(root, 'new-project')
+  h.emit('session/event', h.session, { type: 'turn/start' })
+  late.finish('OTHER-REPO')
+  await flush()
+  const sent = await h.step(2)
+  excludes(sent, 'OTHER-REPO')
+  includes(sent, 'BOOT')
+  assert.equal(h.hook('session-start.mjs').at(-1).payload.cwd, h.session.cwd)
+})
+
+test('DSH 跨库收尾串行执行，节流内同库重复请求合并补跑', async () => {
+  const h = await harness()
+  const finish = session => h.emit('agent/turn-stopping', { agent: session })
+  const other = { id: 'session-another', cwd: path.join(root, 'other') }
+  h.emit('session/created', other)
+  finish(h.session)
+  finish(h.session)
+  finish(other)
+  finish(h.session)
+  assert.equal(h.hook('cli.mjs').length, 1)
+  await flush()
+  assert.equal(h.hook('cli.mjs').length, 2)
+  assert.equal(h.hook('cli.mjs')[1].argv.at(-1), other.cwd)
+  h.clock.advance(20000)
+  await flush()
+  assert.equal(h.hook('cli.mjs').length, 3)
+  assert.equal(h.hook('cli.mjs')[2].argv.at(-1), root)
+  assert.equal(h.clock.timers.size, 0)
+})
+
+test('DSH 迟到的旧轮事件无法覆盖新轮工具结果和提示', async () => {
+  const h = await harness({ quickCueEnabled: true, midRecallEnabled: true })
+  h.assistant(2, 'CUE:backup')
+  h.tool(2)
+  h.assistant(1, 'CUE:archive')
+  h.tool(1)
+  assert.equal(h.hook('mid-recall.mjs').length, 1)
+  h.hook('mid-recall.mjs')[0].finish('CURRENT-MID')
+  await flush()
+  const result = await h.step(2)
+  includes(result, 'QUICK:backup')
+  includes(result, 'CURRENT-MID')
+  excludes(result, 'QUICK:archive')
 })
 
 let passed = 0

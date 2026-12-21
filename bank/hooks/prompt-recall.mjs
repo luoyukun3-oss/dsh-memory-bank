@@ -19,13 +19,13 @@ const MIN_SCORE = INJECT_MIN_SCORE;
 /** 召回一个提问：先试扩展版、没有强命中就退回原句版。
  *  返回 { hits, text }；text 是召回正文（可能为空），hits 是排序后的命中（可能为空数组）。
  *  ⚠️ 这里**不做** strong 过滤（见文件头），也不决定注不注入。 */
-export function runRecall({ dir, prompt, sessionId, warn = () => {} }) {
+export function runRecall({ dir, prompt, sessionId, cwd, warn = () => {} }) {
   // —— 短查询接续扩展（⑪，2026-11-08）：判定/拼接在 hooks/query-expand.mjs（头注释里有「为什么
   //   能读到上一轮」与查证结论）。这里是「先扩展、后降级」：扩展版**没有强命中**就退回原句版
   //   ⇒ 扩展不成时行为与改前逐字一致（连 bump 都是同一次）。
   //   降级判据刻意**不比较两个分数**（那要先跑原句版）；这里只看扩展版自己够不够 MIN_SCORE。
   //   ⚠️ 扩展路径两次召回都关 touch，最后对**采纳的** hit 补一次 bumpAccess（它自带容错，见 core.mjs:218）。
-  const plan = planExpansion(prompt, readPrevUserMsg(MEM_ROOT, sessionId));
+  const plan = planExpansion(prompt, readPrevUserMsg(MEM_ROOT, sessionId, cwd));
   let hits = null; let text = '';
   if (plan) {
     try {

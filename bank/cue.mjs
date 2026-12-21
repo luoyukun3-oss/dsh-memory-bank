@@ -34,7 +34,8 @@
 // ============================================================================
 import fs from 'node:fs';
 import path from 'node:path';
-import { ARCHIVED_PAGES, META_PAGES, clip, cutText, readJson, writeJson } from './core.mjs';
+import { ARCHIVED_PAGES, META_PAGES, day, readJson, writeJson } from './core.mjs';
+import { memoryStatus } from './memory-validity.mjs';
 import { CUE_DF_MAX, CUE_DF_MAX_OUTPUT, CUE_MAX_HITS, CUE_MAX_LEN, CUE_MAX_LEN_CUE, CUE_MIN_LEN } from './config-keys.mjs';
 // 2026-10-26：**打分与渲染搬去 cue-render.mjs**（本文件实测 279 / 预算 240，按域拆而不是压注释）。
 // LEVEL_RANK 也从那边来 —— 免得两份排序权重各写一遍（同族漂移教训见 config-keys 头注释）。
@@ -71,7 +72,7 @@ export function cueWordOk(w, { allowSpace = false, maxLen = CUE_MAX_LEN } = {}) 
  * df 用**索引里的 tokens**（中文是 bigram，2 字词正好一个 token）⇒ O(词数 × 条数) 次 Set 查找，
  * 毫秒级；>2 字的英文/长词才退化成子串扫描（这类词数量少）。
  */
-export function buildCueTable(docs) {
+export function buildCueTable(docs, now = Date.now()) {
   // ⚠️ 2026-10-23 开了一个口子：**`memo.md` 允许进 cue 表**（其它 META_PAGES 照旧排除）。
   //    起因是用户的原话——「某些事也可以绑定，再次看到这个东西就能马上想起来，
   //    比如哲学就想到我和你聊的 AI 心理和灵魂问题」。而 memo 就是那种**记忆锚点**：
@@ -80,7 +81,7 @@ export function buildCueTable(docs) {
   const usable = (docs || []).filter((d) => d && d.page
     && !ARCHIVED_PAGES.has(d.page) && (!META_PAGES.has(d.page) || d.page === 'memo.md')
     && d.page !== 'inbox.md'
-    && d.meta?.confidence !== 'low' && !d.meta?.supersededBy);
+    && d.meta?.confidence !== 'low' && !memoryStatus(d, now));
   const tokenSets = usable.map((d) => new Set(d.tokens || []));
   const texts = usable.map((d) => ((d.title || '') + '\n' + (d.text || '')).toLowerCase());
   const df = (w) => {
@@ -137,17 +138,18 @@ export function buildCueTable(docs) {
     dfs[w] = df(w);
     if (dfs[w] / (usable.length || 1) > CUE_DF_MAX_OUTPUT) weak[w] = true;
   }
-  return { words: out, entries, weak, dfs, docCount: usable.length, skipped };
+  return { words: out, entries, weak, dfs, docCount: usable.length, skipped, asOf: day(now) };
 }
 
-/** 读缓存表；`index.json` 变过就重建。写盘失败（只读沙箱）静默降级。 */
-export function loadCueTable(dir, docs, { rebuild = false } = {}) {
+/** 索引变化、跨日或旧缓存缺少日期时重建。写盘失败时只用内存结果。 */
+export function loadCueTable(dir, docs, { rebuild = false, now = Date.now() } = {}) {
   const idxFile = path.join(dir, 'index.json');
   let mt = 0;
   try { mt = fs.statSync(idxFile).mtimeMs; } catch { /* 没索引就当 0 */ }
   const cached = rebuild ? null : readJson(path.join(dir, CACHE_FILE), null);
-  if (cached && cached.srcMtime === mt && cached.words) return cached;
-  const table = { ...buildCueTable(docs && docs.length ? docs : (readJson(idxFile, { docs: [] }).docs || [])), srcMtime: mt };
+  if (cached && mt && cached.srcMtime === mt && cached.words && cached.asOf === day(now)) return cached;
+  const source = docs?.length ? docs : (readJson(idxFile, { docs: [] }).docs || []);
+  const table = { ...buildCueTable(source, now), srcMtime: mt };
   try { writeJson(path.join(dir, CACHE_FILE), table); } catch { /* hook 只读沙箱：静默 */ }
   return table;
 }

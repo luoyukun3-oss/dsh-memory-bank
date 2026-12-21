@@ -50,9 +50,8 @@ export function auditDegenerate(cwd, { maxFiles = MAX_FILES, windowH = WINDOW_H 
   try {
     files = findTranscripts(cwd).filter((f) => f.mtime >= cutoff).slice(0, maxFiles);
   } catch (e) {
-    return { ok: false, reason: e.message, scanned: 0, messages: 0, hits: [] };
+    return { ok: false, reason: e.message, scanned: 0, messages: 0, hits: [], guard: { count: 0, hits: [], providers: '' } };
   }
-  if (!files.length) return { ok: true, scanned: 0, messages: 0, hits: [] };
 
   let messages = 0;
   let curCtx = 0;      // 当前会话（= 最新 mtime 那个日志文件）的最新上下文体积

@@ -17,6 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { slugOf, ensureRepo, readJson } from '../bank.mjs';
 import { INJECT_MIN_SCORE } from '../config-keys.mjs';
 import { readPayload } from './payload.mjs';
+import { sessionContext } from '../session-context.mjs';
+import { cleanCodexPrompt } from '../transcript-messages.mjs';
 import { MEM_ROOT, touchLive, liveText } from '../live.mjs';
 import { readSelfState } from './self-state.mjs';   // 自身状态段（2026-10-26 拆出）
 import { ledgerCue } from './ledger-cue.mjs';       // 记账指令检测（2026-10-27）
@@ -38,8 +40,8 @@ const warn = (msg) => { try { process.stderr.write(`[memory-bank] ${msg}\n`); } 
 let out = '';
 try {
   const payload = readPayload(warn);   // 拆分自 2026-09-29：实现在 hooks/payload.mjs；传 warn ⇒ 解析失败照旧报 stderr
-  const cwd = path.resolve(payload.cwd || process.env.CLAUDE_PROJECT_DIR || 'E:\\2');
-  const prompt = String(payload.prompt || payload.user_prompt || '');
+  const { cwd, sessionId } = sessionContext(payload);
+  const prompt = cleanCodexPrompt(payload.prompt || payload.user_prompt || '');
   let memNote = ''; // 召回命中时的文本，最后与 SELFCHECK 合并注入（见 try 末尾的统一出口）
   const slug = slugOf(cwd);
   const dir = ensureRepo(slug, cwd);
@@ -51,9 +53,9 @@ try {
   //   所以必须挂 'error' 监听让失败可见（前缀固定，别干扰 HITS 正则）。
   try {
     const lastIngest = Date.parse(readJson(path.join(dir, 'bank.json'), {}).lastIngestAt || 0) || 0;
-    if (Date.now() - lastIngest > BG_INTERVAL_MS) {
+    if (payload.host !== 'dsh-memory-bank-live' && Date.now() - lastIngest > BG_INTERVAL_MS) {
       const child = spawn(process.execPath, [CLI, 'ingest', '--cwd', cwd], {
-        detached: true, stdio: 'ignore',
+        detached: true, windowsHide: true, stdio: 'ignore',
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       });
       child.on('error', (e) => warn(`SPAWN-REJECT:${e.code || e.message}`));
@@ -66,7 +68,7 @@ try {
   // —— 自动召回：按提问检索记忆银行
   let cueNote = '';   // 触发式联想的注入段（见 prompt-recall.mjs 的 cueNoteOf）
   if (prompt.trim().length >= 4) {
-    const { hits, text } = runRecall({ dir, prompt, sessionId: payload.session_id, warn });
+    const { hits, text } = runRecall({ dir, prompt, sessionId, cwd, warn });
     const strong = hits.filter((h) => h.score >= MIN_SCORE);
     // 命中召回 → 先记下，最后与自检提醒合并（别在这里直接赋 out，否则自检会被挤掉）
     if (strong.length && text) memNote = '（记忆银行命中，供参考；与当前任务无关时忽略）\n' + text;
@@ -75,13 +77,13 @@ try {
   }
 
   // 短期实时记忆：更新本会话状态，并取「别的会话在干什么」段（没有别的会话就是空串）
-  touchLive(MEM_ROOT, { sessionId: payload.session_id, event: 'UserPromptSubmit', userMsg: payload.prompt });
+  touchLive(MEM_ROOT, { sessionId, cwd, event: 'UserPromptSubmit', userMsg: prompt });
   // 传 prompt：live.mjs 据此只列「与本轮提问有共同关键词」的别处会话（2026-11-23）。
   // 不传/传空 ⇒ liveText 退回旧行为（全列），所以短消息（「1」「好」）不会把这段整段掐掉。
-  const live = liveText(MEM_ROOT, { selfId: payload.session_id, prompt });
+  const live = sessionId ? liveText(MEM_ROOT, { selfId: sessionId, cwd, prompt }) : '';
 
   // —— 统一出口：自检**每轮都注入**（不受上面 `length >= 4` 召回门槛限制，短指令也带上）
-  const stateNote = readSelfState(payload);
+  const stateNote = sessionId ? readSelfState({ cwd, session_id: sessionId }) : '';
   // 记账指令（2026-10-27）：用户说「以后出错直接塞进收件箱」—— 这层是**机械兜底**，
   // 命中「塞进教训收件箱」这类说法就往最前面插一句提醒，不依赖我那一刻想得起来。
   const ledgerNote = ledgerCue(prompt);
@@ -97,6 +99,9 @@ try {
   }
 } catch (e) {
   warn(`user-prompt 失败：${e.message}`);
+  out = JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: [HARD, SELFCHECK].join('\n\n') },
+  });
 }
 
 // 注意：不能 write 后立刻 exit —— 管道/文件目标下会被截断

@@ -39,7 +39,8 @@
 //       未命中则**静默退出、零输出**（轮中每步都可能跑，废话的代价是复利）
 // ============================================================================
 import path from 'node:path';
-import { slugOf, repoDir, recall } from '../bank.mjs';
+import { slugOf, repoDir, recall, readJson } from '../bank.mjs';
+import { sessionContext, sameWorkspace } from '../session-context.mjs';
 import { INJECT_MIN_SCORE } from '../config-keys.mjs';
 import { formatCueNote, loadCueTable, matchCues } from '../cue.mjs';
 import { readPayload } from './payload.mjs';
@@ -57,8 +58,11 @@ try {
   const payload = readPayload();
   const text = String(payload.text ?? '').slice(0, SCAN_MAX);
   if (text.length >= 4 && !SELF_REF.test(text)) {
-    const cwd = path.resolve(payload.cwd || process.env.CLAUDE_PROJECT_DIR || 'E:\\2');
+    // 轮内工具结果必须由插件明确指定仓库和线程，不从父进程猜测。
+    const { cwd, sessionId } = sessionContext(payload, {});
     const dir = repoDir(slugOf(cwd));
+    const owner = readJson(path.join(dir, 'bank.json'))?.cwd;
+    if (!sessionId || !sameWorkspace(owner, cwd)) throw Error('缺少已核对的会话归属');
 
     // ── ① cue 联想（默认开，已标定）────────────────────────────────────────
     const table = loadCueTable(dir, null);

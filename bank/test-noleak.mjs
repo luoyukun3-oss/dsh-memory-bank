@@ -22,8 +22,8 @@ import { IRRELATED } from './eval-cases.mjs';
 
 const EXEMPT = /^(aliases|changelog|archive|meta|handoff|todos-archive)\.md$/;
 
-export function runNoLeakTests({ ok, repoDir }) {
-  const pd = path.join(repoDir('e-2'), 'pages');
+export function runNoLeakTests({ ok, repoDir, real = repoDir('e-2') }) {
+  const pd = path.join(real, 'pages');
   const leaks = [];
   let scanned = 0;
   for (const f of fs.readdirSync(pd)) {

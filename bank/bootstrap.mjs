@@ -2,8 +2,9 @@
 // Memory Bank · bootstrap —— 从 bank.mjs 拆出（2026-09-22）
 //   ⚠️ 本文件**不许 import bank.mjs**（那会循环依赖）；只依赖 node 标准库 + ./core.mjs + 同层模块。
 // ============================================================================
-import { GLOBAL_SLUG, ROOT, clip, cutText, pageBlocks, parseMeta, readJson, readText, repoDir, stripFirstHeading, zh } from './core.mjs';
+import { GLOBAL_SLUG, ROOT, cutText, pageBlocks, parseMeta, readJson, readText, repoDir, stripFirstHeading, zh } from './core.mjs';
 import { pendingLine } from './watch.mjs';
+import { currentPreferenceText, memoryStatus } from './memory-validity.mjs';
 import { HANDOFF_CHARS, INJECT_BUDGET, moodBudget } from './config-keys.mjs';
 import { recall } from './search.mjs';
 import { currentMoodWeight, formatMoodNote, loadMood } from './mood.mjs';
@@ -20,7 +21,7 @@ export { indexList, lessonIndex };                 // 索引进注入（2026-10-
 const FAULT_SEG_BUDGET = 1150;
 
 
-export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
+export function bootstrapText(dir, { budget = INJECT_BUDGET, handoffText, resume = false } = {}) {
   const meta = readJson(path.join(dir, 'bank.json'), {});
   const pages = path.join(dir, 'pages');
   const parts = [];
@@ -45,8 +46,9 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
   //   理由：硬约束若被 cutText 按行切成半条，比没有更糟（看着有条规则、实际后半句没了）。
   //   代价：这一段的字数直接进总预算（见下方 SEG_BUDGET 里同一段的注释）；它排在最前，
   //   总预算吃紧时被挤掉的是**后面那些段**，不是它。
-  const gpref = readText(path.join(repoDir(GLOBAL_SLUG), 'pages', 'preferences.md'));
+  const gpref = currentPreferenceText(readText(path.join(repoDir(GLOBAL_SLUG), 'pages', 'preferences.md')));
   if (gpref.trim()) parts.push('【全局偏好】\n' + stripFirstHeading(gpref).trim());
+  const handoffPosition = parts.length;
 
   // 2) 本仓库待办：索引式（每条一行、自动跳过已完成项）
   const todoIdx = indexList(readText(ref('todos.md')));
@@ -93,16 +95,21 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
   //      数据由 `cli tick` 写（agent 侧有写权限；hook 在只读沙箱写不了，见 faults.md），
   //      本函数**只读** —— 所以 SessionStart hook 一行都不用改，开场自动带上。
   //      文件不存在就不 push：首次使用（还没跑过带 handoff 的 tick）不占一分预算。
-  const hoText = readText(ref('handoff.md'));
+  // 指定线程返回空值时必须保持空白，不能拿另一个人的上次交接填补。
+  const scoped = handoffText !== undefined;
+  const hoText = scoped ? handoffText : readText(ref('handoff.md'));
   if (hoText.trim()) {
     // ⚠️ HANDOFF_CHARS 的口径是**渲染出来的那一整段**（含段标题与 `→ 详情` 行，见 config-keys.mjs）。
     //    2026-10-10 实测：只按「轮次正文 ≤ HANDOFF_CHARS」生成时整段最长到 **633**（头尾壳约 140 字没算进去）
     //    ⇒ 壳长必须在这里先扣掉，否则预算只管住了 3/4。另留 20 字给 cutText 的截断标记
     //    （`\n…（已截断，完整内容见对应文件）` 实长 17，且**它是加在 n 之上的** ⇒ 不预留就会超出）。
-    const hoHead = '【上次聊到哪·最后几轮】（跨会话交接，`tick` 自动滚动更新）\n';
-    const hoFoot = `\n→ 详情：${ref('handoff.md')}`;
+    const hoHead = resume
+      ? '【上次聊到哪·当前线程】仅作上下文，历史授权不自动延续。\n'
+      : '【上次聊到哪·最后几轮】仅作上下文，历史授权不自动延续。\n';
+    const hoFoot = scoped ? '' : `\n→ 详情：${ref('handoff.md')}`;
     const hoBody = cutText(stripFirstHeading(hoText), Math.max(120, HANDOFF_CHARS - hoHead.length - hoFoot.length - 20));
-    if (hoBody.trim()) parts.push(hoHead + hoBody + hoFoot);
+    // 客户端可能使用较小的注入预算。交接放在偏好之后，避免最新一轮被长待办挤掉。
+    if (hoBody.trim()) parts.splice(handoffPosition, 0, hoHead + hoBody + hoFoot);
   }
 
   // 2.5) 近期事件（2026-09-15 新增）：补上注入里「近期事件 0%」的洞 ——
@@ -119,11 +126,15 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
       const h = l.match(/^##+\s+(\S+)/);
       if (h) { curDate = h[1]; continue; }
       if (!/^\s*[-*]\s+\S/.test(l) || /^\s*[-*]\s*\[[ xX]\]/.test(l)) continue;
-      const raw = parseMeta(l).cleaned.replace(/^\s*[-*]\s+/, '');
+      const parsed = parseMeta(l);
+      if (memoryStatus({ text: parsed.cleaned, meta: parsed.meta })) continue;
+      const raw = parsed.cleaned.replace(/^\s*[-*]\s+/, '');
       // 2026-11-09 注入瘦身：140 → 115 → 105。本段截断**带省略号**（clip 不带），所以能安全压；
       //   事件行是"接上昨天"的钩子，105 字够认出是哪件事，细节靠 `page events.md` 或召回。
       const t = raw.length > 105 ? raw.slice(0, 105) + '…' : raw;   // 截断要带省略号（clip 不带）
-      if (t) evItems.push({ date: curDate, text: t });
+      // 旧事件页常在早期标题下追加多天的记录。条目自带日期时优先使用它。
+      const date = raw.match(/^(\d{4}-\d{2}-\d{2})(?:\s|$)/)?.[1] || curDate;
+      if (t) evItems.push({ date, text: t });
     }
     // 2026-11-09 注入瘦身：4 条 → 3 条（每条本就是 140 字硬截的片段，第 4 条边际价值最低）
     const last = evItems.slice(-3);
@@ -161,7 +172,8 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
       .split('\n')
       .map((l) => ({ l, p: parseMeta(l) }))
       .filter((x) => /^\s*[-*]\s+\S/.test(x.l) && (x.p.meta.importance || 3) >= 4)
-      .map((x) => clip(x.p.cleaned.replace(/^\s*[-*]\s+/, ''), 130))
+      .filter(x => !memoryStatus({ text: x.p.cleaned, meta: x.p.meta }))
+      .map(x => x.p.cleaned.replace(/^\s*[-*]\s+/, '').slice(0, 130))
       .slice(0, 3);
     if (rows.length) {
       parts.push('【重要决策·带理由】\n'
@@ -278,7 +290,7 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
 
   // 6) 记忆库定位与用法
   // 2026-11-09 注入瘦身：原来占两行（144 字），合并成一行 —— 开场只需要「在哪 + 怎么用」。
-  parts.push(`【记忆银行】仓库 \`${meta.slug || '?'}\`｜会话 ${Object.keys(meta.sessions || {}).length} 个｜上次摄入 ${meta.lastIngestAt ? zh(new Date(meta.lastIngestAt)) : '从未'}｜目录 \`${dir}\`（pages/*.md）｜用法 \`cli.mjs recall|page|remember\`（细则见 AGENTS.md）`);
+  parts.push(`【记忆银行】仓库 \`${meta.slug || path.basename(dir)}\`｜会话 ${Object.keys(meta.sessions || {}).length} 个｜上次摄入 ${meta.lastIngestAt ? zh(new Date(meta.lastIngestAt)) : '从未'}｜目录 \`${dir}\`（pages/*.md）｜用法 \`cli.mjs recall|page|remember\`（细则见 AGENTS.md）`);
 
   // —— 分段配额·软目标（2026-09-15 二次调整）
   // 上一版把配额当**硬上限**（超一行就砍），问题是：砍的判据是"段归属 + 行位置"，
@@ -347,7 +359,9 @@ export function bootstrapText(dir, { budget = INJECT_BUDGET } = {}) {
     const body = at === -1 ? s : s.slice(0, at);
     return cutText(body, hit[1]) + tail;
   };
-  return cutText(parts.map(capSeg).join('\n\n'), budget);
+  const body = parts.map(capSeg).join('\n\n');
+  if (budget < 24) return '';
+  return body.length <= budget ? body : cutText(body, budget - 24);
 }
 
 // ---------------------------------------------------------------- 主干同步

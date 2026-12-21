@@ -28,6 +28,7 @@
 // ⚠️ 全部**高于 recall 的 minScore(0.45)** ⇒ 不会被静默过滤掉（0.46 是下限，别再往下压）。
 // ⚠️ 2 跳必须单独设上限（HOP2_MAX）：不限的话噪声指数级涨，收益跟不上。
 // ============================================================================
+import { memoryStatus } from './memory-validity.mjs';
 import { REL_W, makeRelScorer } from './assoc-rel.mjs';
 import { cooccurTargets, hop2Targets, relCandidates, tagTargets } from './assoc-edges.mjs';
 
@@ -44,6 +45,11 @@ const ZERO_KEEP = 2;    // 全零相关时最多留几条 —— 不硬凑满 TO
 
 /** 就地把联想条目追加到 `top` 末尾（联想不参与排序，只接在后面）。 */
 export function appendAssociations(top, docs, dir, query = '', idfOf = null) {
+  const active = top.filter(h => !h.historyOnly);
+  if (!active.length) return;
+  // 先过滤再找邻居，避免失效条目挡住同名有效目标，或作为中间节点连到第二跳。
+  const now = Date.now();
+  docs = docs.filter(d => d.page !== 'inbox.md' && d.meta?.confidence !== 'low' && !memoryStatus(d, now));
   const seed = new Set(top.map((h) => h.id));
   const pool = new Map();   // id -> { doc, score, via, extra }
   // 联想分数 = 边的类型分 + REL_W × 与 query 的相关度（相关度打分见 assoc-rel.mjs，2026-10-29 按域拆出）。
@@ -52,8 +58,6 @@ export function appendAssociations(top, docs, dir, query = '', idfOf = null) {
   /** 投候选进池：已命中过的跳过、低置信/已被取代的跳过、同 id 保留分高的。 */
   const offer = (doc, base, via, extra = {}) => {
     if (!doc || seed.has(doc.id)) return;
-    const m = doc.meta || {};
-    if (m.confidence === 'low' || m.supersededBy) return;
     const rel = relOf(doc), score = base + REL_W * rel;
     const prev = pool.get(doc.id);
     if (prev && prev.score >= score) return;
@@ -68,16 +72,16 @@ export function appendAssociations(top, docs, dir, query = '', idfOf = null) {
 
   // —— ① rel 边（1 跳）——人工判断过的边，优先占名额
   const typedDocs = [];   // 带类型的 rel 目标 = 2 跳的出发点
-  for (const c of relCandidates(top, docs, seed)) {
+  for (const c of relCandidates(active, docs, seed)) {
     offer(c.doc, c.type ? W.relTyped : W.relPlain, 'rel', { relKey: c.relKey, relType: c.type });
     if (c.type) typedDocs.push(c.doc);
   }
 
   // —— ② 共现（1 跳）——行为证据：这两条实际在同一轮里被一起命中过
-  for (const c of cooccurTargets(top, dir, docs)) offer(c.doc, W.cooccur, 'cooccur', { coCount: c.coCount });
+  for (const c of cooccurTargets(active, dir, docs)) offer(c.doc, W.cooccur, 'cooccur', { coCount: c.coCount });
 
   // —— ③ 同标签（1 跳）——静态主题，最弱的一档，但不怕共现数据冷启动
-  for (const c of tagTargets(top, docs)) offer(c.doc, W.tag, 'tag', { sharedTags: c.sharedTags });
+  for (const c of tagTargets(active, docs)) offer(c.doc, W.tag, 'tag', { sharedTags: c.sharedTags });
 
   // —— ④ 2 跳（2026-10-27 新增）：从「带类型的 rel 目标」再走一跳带类型的 rel。
   //    只走带类型的边 —— 2 跳本来就容易飞，边再没判过语义就没法看了。

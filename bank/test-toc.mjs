@@ -34,7 +34,7 @@ console.log('== T1. page-toc 幂等（再跑一次应报「最新/无需改动�
 if (!hasLocal) {
   skipped('T1 page-toc 幂等（检查的是本地三个知识页的目录）');
 } else {
-  const r = spawnSync(process.execPath, [TOOL, '--check', '--all'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [TOOL, '--check', '--all', '--repo', REPO], { encoding: 'utf8' });
   const out = String(r.stdout || '');
   ok(r.status === 0, 'page-toc --check 正常退出', 'exit=' + r.status);
   ok(!/已过期/.test(out), '三个知识页目录都是最新的（过期时说明 todos/lessons/faults 改了没刷）', out.trim().replace(/\n/g, ' | ').slice(0, 160));

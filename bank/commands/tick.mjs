@@ -86,6 +86,9 @@ export function runTickCommand({ opt, dir, cwd, log }) {
 
   // ① 摄入：会话流水 → journal/pages（`--full` 从零重读）
   const r1 = step('ingest', () => ingest(dir, { cwd, full: !!opt('full') })) || { added: 0, sessions: 0 };
+  if (r1.retries?.length || r1.deferred?.length || r1.unresolved) {
+    log('摄入诊断｜待读取 ' + r1.retries.length + '｜暂缓来源 ' + r1.deferred.length + '｜待核对 ' + r1.unresolved);
+  }
   // ② 交接：必须在 ingest 之后（它读「上一个」会话日志；见 handoff.mjs 头注释）
   const rh = step('handoff', () => writeHandoff(dir, { cwd })) || { ok: false, reason: '本段失败' };
   // ②b 能量：每轮 −2，距上次满 30 分钟每半时 +5（2026-10-26 用户要的「接进每轮收尾」）。
@@ -166,7 +169,7 @@ export function runTickCommand({ opt, dir, cwd, log }) {
   // 分段耗时（2026-10-23）+ ⑨ 落一份 done:true 的终稿（2026-11-08，渲染与落盘都在 tick-log.mjs）
   // ⑪ 自动提交（2026-11-21 主人令「以后改文件用 git 管」）：外层代码 + 内层记忆数据有变更就 commit
   //    **绝不 push**；节流 55 分钟（同 sweep 的思路）。理由与实现见 bank/git-autosave.mjs 头注释。
-  step('git', () => autoSaveBoth({ memDir: MEM_ROOT, log }));
+  if (!opt('no-git')) step('git', () => autoSaveBoth({ memDir: MEM_ROOT, log }));
 
   finishTickLog(dir, { at: t0, quick, steps: marks }, log);
 

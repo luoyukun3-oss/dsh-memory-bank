@@ -39,7 +39,7 @@ function makeBank() {
 function makeTranscript(tmp, n) {
   const dir = path.join(tmp, 'sessions', '--E-2--', 'session-cursor-test');
   fs.mkdirSync(dir, { recursive: true });
-  const rows = [{ type: 'session', time: Date.now() }];
+  const rows = [{ type: 'session', id: 'session-cursor-test', cwd: 'E:\\2', time: Date.now() }];
   for (let i = 0; i < n; i++) {
     rows.push({
       type: 'user/message', time: Date.now() + i,

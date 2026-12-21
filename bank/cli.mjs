@@ -17,6 +17,8 @@ import { runDreamInboxCommand } from './commands/dream-inbox.mjs';   // 收件�
 import { addMemo, doneMemo, listMemo } from './commands/memo.mjs';   // 备忘录（2026-10-18）
 import { writeDay } from './commands/day.mjs';
 import { writeHandoff } from './handoff.mjs';
+import { sessionBootstrap } from './session-bootstrap.mjs';
+import { threadKey } from './session-context.mjs';
 // 召回诊断（2026-11-08 重写）：原 `summarizeOmissions/renderOmissions` 那条路一直是崩的
 // —— `recall()` 根本没有 `explain` 参数，`res.omitted` 恒为 undefined。详见 explain.mjs 头注释。
 import { explainQuery, formatExplain } from './explain.mjs';
@@ -129,6 +131,10 @@ switch (cmd) {
 
   case 'ingest': {
     const r = ingest(dir, { transcript: typeof opt('transcript') === 'string' ? String(opt('transcript')) : null, cwd, full: !!opt('full') });
+    if (r.retries.length || r.deferred.length || r.unresolved) {
+      log('摄入诊断｜待读取 ' + r.retries.length + '｜暂缓来源 ' + r.deferred.length + '｜待核对 ' + r.unresolved);
+      if (r.retries.length || r.unresolved || opt('transcript')) process.exitCode = 1;
+    }
     log(`摄入完成：新增 ${r.added} 条用户记录；累计会话 ${r.sessions} 个 → ${dir}`);
     break;
   }
@@ -190,6 +196,7 @@ switch (cmd) {
     //    handoff 里旧标签依旧在）。同理 `--turns` 要映射到 `limit`（签名里叫 limit，不是 turns）。
     const r = writeHandoff(dir, {
       cwd, write: !!opt('write'), force: !!opt('force'),
+      sessionId: opt('session-id', ''), resume: !!opt('resume'),
       limit: Number(opt('turns', undefined)) || undefined,
     });
     if (!r.ok) { log(`交接：跳过（${r.reason}）`); break; }
@@ -268,7 +275,11 @@ switch (cmd) {
 
   // preview：打印新会话开场会注入什么（改记忆结构后必看）
   case 'preview': {
-    const ctx = bootstrapText(dir, { budget: Number(opt('budget', INJECT_BUDGET)) });
+    const sessionId = threadKey(opt('session-id'));
+    const budget = Number(opt('budget', INJECT_BUDGET));
+    const ctx = (opt('session-id') || opt('resume'))
+      ? sessionBootstrap(dir, { cwd, sessionId, resume: !!opt('resume') }, { budget })
+      : bootstrapText(dir, { budget });
     log(`— 新会话开场注入（${ctx.length} 字）—`);
     // 分段账本（2026-09-15 新增）：按【标题】切分统计，预算超没超一眼可见
     const segs = ctx.split(/\n(?=【)/);

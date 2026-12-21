@@ -26,6 +26,7 @@
 //   ⇒ 对外接口**一个没变**：所有旧导出在本文件继续 re-export，调用方零改动。
 // ============================================================================
 import { clip, findTranscripts, readRecords, textOf } from './core.mjs';
+import { canPromoteCandidate } from './memory-validity.mjs';
 import { INBOX_GATE } from './ingest.mjs';                 // 复用现有判据，绝不另写一套
 import { loadLlmConfig } from './extract-config.mjs';      // 配置定位（更早一轮按域拆出）
 import { LIMITS, buildExtractPrompt, planBatches, str } from './extract-prompt.mjs';
@@ -95,7 +96,13 @@ export async function extractCandidates(dir, opts = {}) {
   let usage = null;
 
   for (const b of planned) {
-    const part = texts.slice(b.from, b.to);
+    // 按原始序号推进，过滤先于截断与模型改写，防止“仅限本次”等尾注丢失。
+    const part = texts.slice(b.from, b.to).filter(t => canPromoteCandidate(t));
+    if (!part.length) {
+      pos = b.to;
+      if (key2 && !opts.noAdvance) { cursor[key2] = pos; saveCursor(dir, cursor); }
+      continue;
+    }
     const prompt = buildExtractPrompt(part, { maxMessages: part.length });
     let res;
     calls += 1;
@@ -134,7 +141,7 @@ export async function extractCandidates(dir, opts = {}) {
     if (key2 && !opts.noAdvance) { cursor[key2] = pos; saveCursor(dir, cursor); }
   }
   return {
-    ok: batches > 0, reason: stopped, stopped, candidates, calls, batches,
+    ok: batches > 0 || !stopped, reason: stopped, stopped, candidates, calls, batches,
     advanced: pos - start, pos, planned: planned.length, ...base, usage, ms: Date.now() - t0,
   };
 }

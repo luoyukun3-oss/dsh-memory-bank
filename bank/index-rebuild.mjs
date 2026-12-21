@@ -35,6 +35,7 @@
 //      也不制造循环依赖。
 // ============================================================================
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
   ARCHIVED_PAGES, clip, cutText, isNoIndexPage, nowIso, parseMeta, readJson, readText, tokenize, writeJson,
@@ -42,7 +43,7 @@ import {
 import { commitIndex } from './index-guard.mjs';
 
 /** 条目型页面（一行一个事件/决策/教训）—— 从 index.mjs 搬来，**唯一实现在这里**。 */
-export const ITEM_PAGES = new Set(['events.md', 'decisions.md', 'lessons.md', 'todos.md', 'inbox.md', 'aliases.md', 'faults.md', 'procedures.md']);
+export const ITEM_PAGES = new Set(['events.md', 'decisions.md', 'lessons.md', 'todos.md', 'inbox.md', 'aliases.md', 'faults.md', 'procedures.md', 'preferences.md']);
 
 /** 默认失败率上限（LivingMemory 的 `max_failure_ratio`）：20% 以上就不切换。 */
 export const MAX_FAILURE_RATIO = 0.2;
@@ -91,6 +92,15 @@ export function splitItems(sectionTitle, body) {
   });
 }
 
+// 偏好页允许普通段落与列表混写。逐条切分，保留列表前后的独立段落与缩进续行。
+function preferenceItems(title, body) {
+  const blocks = body.replace(/^#{1,6}\s+[^\n]*(?:\n|$)/, '').trim().split(/\r?\n(?=\S)/);
+  return blocks.filter(Boolean).map(block => {
+    const first = parseMeta(block.split('\n')[0]).cleaned.replace(/^[-*]\s+/, '');
+    return { title: clip(first, 60) || title, text: title + '\n' + block.trimEnd() };
+  });
+}
+
 /**
  * 把**一个**知识页解析成 docs（纯计算，不写盘 —— 这是"影子表"的第一步）。
  * 与旧 `reindexPage` 的切分逻辑**逐字一致**（id 编号 `页#n` 也一致，编号漂移会让 access.json 的
@@ -103,23 +113,43 @@ export function buildPageDocs(dir, pageFile, prevById = new Map()) {
   if (!fs.existsSync(abs)) return { ok: false, reason: '文件不存在（pages/ 下没有它）', docs: [] };
   const text = readText(abs);
   if (!text || !text.trim()) return { ok: false, reason: '文件是空的（解析出 0 条目）', docs: [] };
-  const sections = text.split(/\n(?=##\s)/);
+  const sections = pageFile === 'preferences.md' ? text.split(/\n(?=#{1,6}\s)/) : text.split(/\n(?=##\s)/);
   const useItems = ITEM_PAGES.has(pageFile);
+  const parents = [];
+  const preferenceIds = new Set();
   const docs = [];
   let n = 0;
   for (const sec of sections) {
     const body = sec.trim();
     if (!body) continue;
     const title = (body.match(/^#{1,6}\s*(.+)$/m) || [, pageFile])[1].trim();
-    const items = useItems ? splitItems(title, body) : [];
+    let items = [];
+    if (pageFile === 'preferences.md') {
+      // 继承父节的撤回标记，进入同级的新节后移除。
+      const level = body.match(/^(#{1,6})\s/)?.[1].length || 1;
+      parents.length = level - 1;
+      parents.push(title);
+      items = preferenceItems(parents.filter(Boolean).join('\n'), body);
+    } else if (useItems) {
+      items = splitItems(title, body);
+    }
     const chunks = items.length ? items : [{ title, text: body }];
     const limit = items.length ? 1200 : 1500;
     for (const it of chunks) {
       const { meta, cleaned } = parseMeta(it.text);
       const body2 = cutText(cleaned, limit);
-      const old = prevById.get(`${pageFile}#${n}`);
+      // 偏好由整节拆成条目后，不能复用旧序号对应的访问和共现统计。
+      // 保留数字 ID 以适配图谱。按带章节的正文生成稳定编号，同文重复时单独分配。
+      let ordinal = n;
+      if (pageFile === 'preferences.md') {
+        ordinal = 100000000000000 + createHash('sha256').update(cleaned).digest().readUIntBE(0, 6);
+        while (preferenceIds.has(ordinal)) ordinal++;
+        preferenceIds.add(ordinal);
+      }
+      const id = pageFile + '#' + ordinal;
+      const old = prevById.get(id);
       docs.push({
-        id: `${pageFile}#${n}`,
+        id,
         kind: 'page',
         page: pageFile,
         title: it.title,

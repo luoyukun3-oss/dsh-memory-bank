@@ -15,6 +15,7 @@
 // ⚠️ hook 跑在**只读沙箱**里（2026-09-18 实测：连 spawn 都被禁）：
 //    本脚本只读 stdin、只写 stdout，**不碰文件系统**，也不 spawn 子进程。
 import { readPayload } from './payload.mjs';
+import { sessionContext } from '../session-context.mjs';
 import { MEM_ROOT, touchLive } from '../live.mjs';
 
 /** 高风险写入 → 该提醒什么。返回空数组＝不注入（保持安静）。 */
@@ -50,7 +51,10 @@ try {
   const input = payload.tool_input || {};
   const file = String(input.file_path || input.path || input.notebook_path || '');
   // 短期实时记忆：记下这个会话刚改了哪个文件（写不进去静默跳过；本 hook 原本不碰文件系统）
-  touchLive(MEM_ROOT, { sessionId: payload.session_id, event: 'PostToolUse', files: file ? [file] : [] });
+  if (payload.cwd || process.env.CLAUDE_PROJECT_DIR) {
+    const { sessionId, cwd } = sessionContext(payload);
+    touchLive(MEM_ROOT, { sessionId, cwd, event: 'PostToolUse', files: file ? [file] : [] });
+  }
   const risks = risksOf(file);
   if (risks.length) {
     const short = file.length > 90 ? file.slice(0, 90) + '…' : file;

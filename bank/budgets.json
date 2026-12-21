@@ -168,7 +168,27 @@
     "bank/index-status.mjs": 200,
     "tools/page-toc-kinds.mjs": 200,
     "bank/process-degen-seq.mjs": 200,
-    "bank/process-degen-fullscan.mjs": 200
+    "bank/process-degen-fullscan.mjs": 200,
+    "bank/handoff-selection.mjs": 200,
+    "bank/handoff-turns.mjs": 240,
+    "bank/ingest-cursor.mjs": 200,
+    "bank/ingest-effects.mjs": 200,
+    "bank/ingest-journal.mjs": 200,
+    "bank/live-store.mjs": 200,
+    "bank/memory-validity.mjs": 200,
+    "bank/session-bootstrap.mjs": 200,
+    "bank/session-context.mjs": 200,
+    "bank/test-handoff-selection.mjs": 200,
+    "bank/test-ingest-recovery.mjs": 310,
+    "bank/test-live-store.mjs": 200,
+    "bank/test-session-context.mjs": 200,
+    "bank/test-transcript-sources.mjs": 200,
+    "bank/transcript-messages.mjs": 200,
+    "bank/transcript-reader.mjs": 200,
+    "bank/transcript-sources.mjs": 210,
+    "bank/test-memory-validity.mjs": 200,
+    "bank/test-live-injection.mjs": 660,
+    "bank/hooks/mid-recall.mjs": 200
   },
   "_history_note": "历史校准记录（「为什么某个文件的预算是这个数」）在**本地**的 budgets-history.md 里（2026-11-08 从本文件搬出，64KB→4KB）。它属开发日志、含个人历史，**不随仓库分发**；本文件只装**当前生效的预算表**，读它的是 bank/bank.mjs 的 checkLineBudgets()。"
 }

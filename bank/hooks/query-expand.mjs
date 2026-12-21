@@ -24,8 +24,7 @@
 //   （`user-prompt.mjs` 的 touchLive 在 recall 之后）⇒ 召回此刻读到的正是**上一轮**的原话。
 //   ⚠️ 替代方案（解压本会话 `session.v4.jsonl.zstd`）实测 35ms/0.32MB，长会话 5.5MB 会到几百 ms，
 //      而 hook 每轮都跑 ⇒ 不用它。live 文件 302 字节，成本可忽略。
-import fs from 'node:fs';
-import path from 'node:path';
+import { readLiveThread } from '../live.mjs';
 
 /** 触发扩展的当前 prompt 长度上限（含）。与 ingest.mjs 的「短句」阈值同源，12 是那边实测调的。 */
 const EXPAND_MAX_CHARS = 12;
@@ -67,21 +66,10 @@ function cleanPrev(prev) {
  *
  * ⚠️ 任何失败一律返回空串 —— 调用方据此退化成现状。**绝不抛**：
  *   本函数在 hook 主 try 里，抛出去会连累整条注入（历史事故见 core.mjs:218 附近的注释）。
- * ⚠️ 文件名规则与 `live.mjs` 的 fileNameOf 相同（sessionId 一般是 UUID，理论上无害），
- *   那边若改规则这里要同步 —— 复制规则而不是 import，是为了不把 live.mjs 的 TTL/写逻辑拖进热路径。
- * @param root `_dsh_memory` 根
- * @param sessionId payload.session_id
  */
-export function readPrevUserMsg(root, sessionId) {
-  try {
-    const id = String(sessionId || '');
-    if (!id) return '';
-    const f = path.join(String(root || ''), 'live', `${id.replace(/[^\w.-]/g, '_')}.json`);
-    const o = JSON.parse(fs.readFileSync(f, 'utf8'));
-    return typeof o?.userMsg === 'string' ? o.userMsg : '';
-  } catch {
-    return '';
-  }
+export function readPrevUserMsg(root, sessionId, cwd) {
+  const prev = readLiveThread(root, sessionId, cwd);
+  return typeof prev?.userMsg === 'string' ? prev.userMsg : '';
 }
 
 /**

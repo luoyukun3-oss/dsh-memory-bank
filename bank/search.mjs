@@ -3,6 +3,7 @@
 //   ⚠️ 本文件**不许 import bank.mjs**（那会循环依赖）；只依赖 node 标准库 + ./core.mjs。
 // ============================================================================
 import { loadAccess, loadAliases, tokenize } from './core.mjs';
+import { memoryStatus } from './memory-validity.mjs';
 import { loadSynonyms } from './synonyms.mjs';   // 烘焙口语变体（只做检索扩展，见该文件头）
 import { buildSearchContext } from './search-context.mjs';   // 索引预载（2026-11-09，见该文件头）
 import { moodBoostMax } from './config-keys.mjs';
@@ -64,7 +65,7 @@ export function search(dir, query, k = 5, ctx = null) {
   //   ⚠️ 词表**刻意收窄**到「明确问历史值」：他原话是「只有问到以前、之前、当时才放开」。
   //   去掉过「改成什么」「上次」「不再」—— 「上次改权限改成什么了」问的是**当前值**不是历史值，
   //   放进去会让旧条在不该浮现时浮现（实测语义不成立，虽未造成测试回归）。
-  const askingPast = /以前|之前|当时|原来|曾经|早先|原先|过去|那时候|旧版|早年|原本|从前/.test(String(query || ''));
+  const askingPast = /以前|之前|当时|原来|曾经|早先|原先|过去|那时候|旧版|早年|原本|从前|查历史|历史记录|历史版本|追溯/.test(String(query || ''));
   const scored = [];
   for (const d of docs) {
     const tf = new Map();
@@ -134,16 +135,13 @@ export function search(dir, query, k = 5, ctx = null) {
     //   已经在上面按标题日期加成了，这里不再叠覆盖率。
     if (!wantEvents) s += 0.35 * ratio * ratio;
 
-    // —— 元数据权重与软遗忘（2026-09-15）：**只降权，绝不删物理内容**
+    // 明确查历史时才展示已失效的记录，保留原文、标明状态，不让固定标记延长授权。
     const m = d.meta || {};
-    if (m.confidence === 'low') continue;                     // 低置信（模型推断）不进结果 → 也进不了注入
-    // 双时态（2026-11-08，来源 hwshsh《大肥鱼技术手记》）：旧事实**不删只封口**，
-    //   平时降权避免污染；但**问到「以前/之前/当时」就放开** —— 这正是他说的
-    //   「既不被过时信息污染，又能回答『你以前不是这么说的吗』」。
-    //   ⚠️ pin 不豁免这条不变（这是事实问题）；变的只是**查询意图**。
-    if (m.supersededBy) s *= askingPast ? 1.25 : 0.25;
-    const pinned = m.pin === true;                             // 引脚固定：永不因时间淡忘
-    if (!pinned && m.expires && Date.parse(m.expires) < now) s *= 0.35;  // 已过期（pin 豁免）
+    if (m.confidence === 'low') continue;
+    const reason = memoryStatus(d, now);
+    if (reason && !askingPast) continue;
+    if (m.supersededBy) s *= 1.25;
+    const pinned = m.pin === true;
     s *= 1 + 0.15 * ((m.importance || 3) - 3);                // 重要度：i=5 ×1.3，i=1 ×0.7
     if (m.confidence === 'mid') s *= 0.85;
 
@@ -206,7 +204,10 @@ export function search(dir, query, k = 5, ctx = null) {
     //   moodBoost() 内部已封顶，这里再夹一次 —— 上游改了算法也不会偷偷放大情绪的分量（有断言）。
     //   为什么不是"给情绪条目打更高分"：那会让情绪变成证据。这里情绪只当**排序的助推**，不当分。
     const mb = Math.min(moodBoost(d, mood, moodLevel), moodBoostMax(moodLevel));
-    scored.push(mb > 0 ? { ...d, score: s, moodBoost: mb, rank: s + mb } : { ...d, score: s });
+    const hit = reason
+      ? { ...d, historyOnly: true, historyReason: reason, title: '仅供查历史（' + reason + '）｜' + d.title }
+      : d;
+    scored.push(mb > 0 ? { ...hit, score: s, moodBoost: mb, rank: s + mb } : { ...hit, score: s });
   }
   const top = scored.sort((a, b) => (b.rank ?? b.score) - (a.rank ?? a.score)).slice(0, k);
 

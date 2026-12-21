@@ -9,6 +9,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { stripFillers } from './text-clean.mjs';
+import { createHash } from 'node:crypto';
+import { sameWorkspace, workspaceKey } from './session-context.mjs';
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export const BANK = path.join(HERE, '..');            // _dsh_memory/bank
@@ -81,15 +83,16 @@ export const clip = (s, n) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 // `${pageFile}#${n}`（第几条），**前面一增删就全错位、且静默指错**。用关键词则内容稳定。
 // 多项用逗号：`rel:lessons.md:长脚本,faults.md:卡顿`
 // pin = 引脚固定（2026-09-17 新增，参 subconscious-skill 的「引脚固定」）：这条**永不因时间而淡忘**。
-// 豁免的是**时间性衰减**（时间衰减 + expires）；**不豁免 supersededBy 与 confidence=low** ——
-// 那两项说的是"内容已被证明不对/本身就不可靠"，属于**事实问题**，不是新鲜度问题，
-// 让 pin 覆盖它们等于用"我很在意"去推翻"它是错的"。用法：`<!-- pin:1 -->`
+// pin:1 豁免自然时间衰减。到期、被取代、撤销、单次授权与低置信仍按有效性规则处理。
 // cue = 触发词（2026-10-13 新增）：**「看到这个词就想起我」** —— 触发式联想的弹药（见 cue.mjs）。
 // 与 `t:` 的分工：t 说「我属于这个主题」（粗、可批量打、同主题互相关联），
 // cue 说「别人提到这个词时该把我端出来」（精、要挑词、**不要求对方也带同款标签**）。
 // 多项用逗号（不能含空格）：`<!-- cue:乱码,编码,GBK -->`。⚠️ 挑词判据见 cue.mjs 头注释：
 // 泛词（库里 >8% 条目都出现）会被 df 门挡掉，**但显式 cue 免检** —— 那是人工判断过的。
-export const META_KEYS = { i: 'importance', s: 'source', c: 'confidence', x: 'expires', sup: 'supersededBy', t: 'tags', rel: 'rel', cue: 'cues', pin: 'pin' };
+export const META_KEYS = {
+  i: 'importance', s: 'source', c: 'confidence', x: 'expires', sup: 'supersededBy',
+  t: 'tags', rel: 'rel', cue: 'cues', pin: 'pin', status: 'status', scope: 'scope',
+};
 
 export const META_SOURCES = new Set(['user', 'probe', 'infer']);
 
@@ -124,6 +127,8 @@ export function parseMeta(text) {
         else if (key === 'confidence') { if (META_CONFS.has(val)) meta.confidence = val; }
         else if (key === 'expires') { if (/^\d{4}-\d{2}-\d{2}$/.test(val)) meta.expires = val; }
         else if (key === 'supersededBy') { meta.supersededBy = val; }
+        else if (key === 'status' && /^(revoked|superseded|expired|temporary)$/.test(val)) meta.status = val;
+        else if (key === 'scope' && /^(once|session|task|temporary)$/.test(val)) meta.scope = val;
         else if (key === 'tags') {
           // 逗号分隔（不能含空格，因为注释按 \s+ 切分）、去重、最多 6 个
           meta.tags = [...new Set(val.split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 6);
@@ -259,8 +264,14 @@ export function bumpAccess(dir, ids) {
 
 
 export function slugOf(cwd) {
-  const p = path.resolve(cwd || ROOT).replace(/[\\/]+$/, '');
-  return p.replace(/[:\\/\s]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || '_root';
+  const resolved = path.resolve(cwd || ROOT);
+  const p = resolved.replace(/[\\/]+$/, '');
+  const slug = p.replace(/[:\\/\s]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || '_root';
+  // 兼容已有目录。a-b 与 a/b 生成同名目录时，后到的仓库使用稳定后缀。
+  const owner = readJson(path.join(repoDir(slug), 'bank.json'))?.cwd;
+  if (!owner || sameWorkspace(resolved, owner)) return slug;
+  const suffix = createHash('sha256').update(workspaceKey(resolved)).digest('hex').slice(0, 12);
+  return slug + '--' + suffix;
 }
 
 
@@ -268,15 +279,18 @@ export function repoDir(slug) { return path.join(REPOS, slug); }
 
 
 export function ensureRepo(slug, cwd) {
+  if (!slug || /[\\/:]/.test(slug) || slug === '.' || slug === '..') throw Error('仓库标识无效');
   const dir = repoDir(slug);
-  for (const sub of ['pages', 'journal', 'reflections']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   const meta = path.join(dir, 'bank.json');
+  fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(meta)) {
     writeJson(meta, { slug, cwd: cwd || null, createdAt: nowIso(), sessions: {}, lastIngestAt: null, lastReflectAt: null, version: 1 });
   } else if (cwd) {
-    const m = readJson(meta, {});
-    if (m.cwd !== cwd) { m.cwd = cwd; writeJson(meta, m); }
+    const m = JSON.parse(fs.readFileSync(meta, 'utf8'));
+    if (m.cwd && !sameWorkspace(m.cwd, cwd)) throw Error('仓库目录已归属于其他工作区');
+    if (!m.cwd && slug !== GLOBAL_SLUG) writeJson(meta, { ...m, cwd });
   }
+  for (const sub of ['pages', 'journal', 'reflections']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   if (!fs.existsSync(path.join(dir, 'index.json'))) writeJson(path.join(dir, 'index.json'), { docs: [], updatedAt: nowIso() });
   return dir;
 }

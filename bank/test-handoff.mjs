@@ -126,8 +126,27 @@ export function runHandoffTests({ ok, real }) {
   //    **0 条用户消息**（开完没用过）。原实现固定取「倒数第二个」，碰上它就直接报
   //    「上一会话没抓到可交接的轮次」而**不往前找** ⇒ 开场注入的「上次聊到哪」一直停在更旧的一场
   //    （`tick` 打印的『交接：跳过』就是它）。现在逐个往前找；这条断言保证真插了空会话时仍找得到。
-  const wh = writeHandoff(real, { write: false });
-  ok(wh.ok === true, '能从倒数第 N 个会话里找到可交接的轮次（跳过中间的空会话）', wh.reason || '');
-  ok(wh.turns > 0, `抓到 ${wh.turns} 轮交接（源 ${wh.label || '?'}）`);
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-empty-'));
+  const priorHome = process.env.CODEX_HOME;
+  try {
+    process.env.CODEX_HOME = cwd;
+    const sessions = path.join(cwd, 'sessions');
+    fs.mkdirSync(sessions);
+    for (const id of ['valid', 'empty']) {
+      const rows = [{ type: 'session_meta', payload: { cwd, id } }];
+      if (id === 'valid') rows.push({
+        type: 'response_item', timestamp: '2026-12-20T11:00:00Z',
+        payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '继续整理文档' }] },
+      });
+      fs.writeFileSync(path.join(sessions, 'rollout-' + id + '.jsonl'), rows.map(r => JSON.stringify(r)).join('\n'));
+    }
+    const wh = writeHandoff(cwd, { cwd, write: false });
+    ok(wh.ok && wh.label === 'valid', '跳过空会话后只交接有用户轮次的会话', wh.reason);
+    ok(wh.turns === 1, '唯一的有效轮次完整保留');
+  } finally {
+    if (priorHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = priorHome;
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
   // 第 3g 节「空泛小结降级」已按域拆到 test-handoff-thin.mjs（2026-11-08，行数红线 120）
 }

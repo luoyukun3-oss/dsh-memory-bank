@@ -17,7 +17,7 @@ import { FACT_KEY_RE, markSuperseded } from '../factkey.mjs';
  * `cli remember "<正文>" [--page x.md] [--text-file f] [--key 对象.方面] [--dry]`
  *
  * `--key`（2026-11-02 新增）：给这条事实打上事实键。**同一个键 = 同一件事** ⇒
- *   写入后自动把该页里**同键的旧条**标上 `supersededBy`（`search.mjs` 里 ×0.25 降权、
+ *   写入后自动把该页里**同键的旧条**标上 `supersededBy`（显式查历史时可见，
  *   `assoc`/`cue` 直接跳过）。⚠️ 键里**不许写值**：写 `她.身高`，不写 `她.身高170`，
  *   否则值一变化键就跟着变，新旧两条永远碰不上 —— 机制当场失效。
  * `--dry`：只预览会被取代哪几条，不写盘。
@@ -73,7 +73,7 @@ export function runRemember({ opt, log, dir, positional }) {
     const r = markSuperseded(readText(f) || next, key);
     if (r.superseded.length) {
       writeText(f, r.text);
-      log(`⤷ 事实键 ${key}：${r.superseded.length} 条旧条目已标 supersededBy（内容保留，检索降权 ×0.25）`);
+      log(`⤷ 事实键 ${key}：${r.superseded.length} 条旧条目已标 supersededBy（原文保留，明确查历史时可见）`);
       for (const s of r.superseded) log(`   - ${clip(s.split('\n')[0].replace(/\s+/g, ' '), 100)}`);
     }
   }

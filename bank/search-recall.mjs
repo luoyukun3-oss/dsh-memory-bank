@@ -12,6 +12,7 @@ import {
 } from './core.mjs';
 import { assemble } from './recall-assemble.mjs';   // 预算装配（2026-11-08 按域拆出）
 import { search } from './search.mjs';
+import { currentPreferenceText } from './memory-validity.mjs';
 
 // ---------------------------------------------------------------- 召回
 /** 理由层入口。⚠️ 2026-10-05 事故：原实现随 search.mjs 今天版本一起丢失（误回滚），
@@ -51,16 +52,18 @@ export function recall(dir, query, { k = 5, budget = 1500, minScore = 0.45, touc
     });
   }
   hits = hits.slice(0, k);
-  const gdir = repoDir(GLOBAL_SLUG);
-  const gt = readText(path.join(gdir, 'pages', 'preferences.md'));
+  const gt = withGlobal
+    ? currentPreferenceText(readText(path.join(repoDir(GLOBAL_SLUG), 'pages', 'preferences.md')))
+    : '';
   const lines = [];
   let used = 0;
   // 2026-11-08：`withGlobal=false` 供 **hook 每轮召回** 使用 —— 开场注入（bootstrap）已经带了
   //   **完整**全局偏好（1763 字、永不截断），hook 每轮再带一次前 400 字纯属重复，
   //   而且它吃掉 budget=1100 里的 400（真正命中只剩 700）。
   //   ⚠️ 默认仍是 true：`cli recall` 这类**用户主动查**的场景，带上偏好有参考价值。
-  if (withGlobal && gt.trim()) {
-    const g = '【全局偏好】\n' + cutText(stripFirstHeading(gt), 400);
+  const preferences = stripFirstHeading(gt).trim();
+  if (preferences) {
+    const g = '【全局偏好】\n' + cutText(preferences, 400);
     lines.push(g);
     used += g.length;
   }

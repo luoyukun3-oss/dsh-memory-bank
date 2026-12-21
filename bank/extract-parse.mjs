@@ -6,6 +6,7 @@
 //   护栏口径（条数 / 单条字数）一律来自 extract-prompt.mjs 的 LIMITS，**不另写一套**。
 // ============================================================================
 import { clip } from './core.mjs';                      // 单条字数截断（与 prompt 侧同一把尺）
+import { canPromoteCandidate } from './memory-validity.mjs';
 import { LIMITS, str } from './extract-prompt.mjs';
 
 const KINDS = new Set(['preferences', 'todos', 'environment', 'lessons']);
@@ -32,7 +33,7 @@ export function parseExtractResponse(raw, { maxCandidates = LIMITS.maxCandidates
     const kind = str(it.kind).toLowerCase().replace(/\.md$/, '');
     const text = clip(str(it.text), LIMITS.maxTextChars);
     const why = clip(str(it.why), LIMITS.maxWhyChars);
-    if (!KINDS.has(kind) || !text) continue;
+    if (!KINDS.has(kind) || !text || !canPromoteCandidate(it.text, it.meta)) continue;
     out.push({ kind, text, why });
     if (out.length >= maxCandidates) break;
   }

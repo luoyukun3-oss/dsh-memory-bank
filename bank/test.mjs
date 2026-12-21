@@ -21,6 +21,12 @@ import { observeStalls } from './stall-detect.mjs';
 import { runArchTests } from './test-arch.mjs';    // 第 16/17 节：零依赖红线 + 配置键同步（2026-11-09 拆出）
 import { runCueTests } from './test-cue.mjs';       // 第 26 节：触发式联想（2026-11-09 拆出）
 import { runTranscriptTests } from './test-transcripts.mjs';
+import { runLiveStoreTests } from './test-live-store.mjs';
+import { runSessionContextTests } from './test-session-context.mjs';
+import { runMemoryValidityTests } from './test-memory-validity.mjs';
+import { runTranscriptSourceTests } from './test-transcript-sources.mjs';
+import { runHandoffSelectionTests } from './test-handoff-selection.mjs';
+import { runIngestRecoveryTests } from './test-ingest-recovery.mjs';
 import { runFactKeyTests } from './test-factkey.mjs';   // 事实键（2026-11-02）   // 多根会话发现（2026-10-29 接线：文件早就在，只是没被 import 过）
 import { runNoLeakTests } from './test-noleak.mjs';   // 第 28 节：防自污染（2026-11-08 按域拆出）
 import { runSafeWriteTests } from './test-safewrite.mjs';   // 第 29 节：并发安全写（2026-11-08）
@@ -140,13 +146,15 @@ reindexPage(t, 'events.md');
 const th = search(t, '关键词阿尔法', 10);
 const tT = th.map((h) => h.title);
 console.log('    命中：' + th.map((h) => `${h.title.slice(0, 5)}(${h.score.toFixed(3)})`).join(' , '));
-ok(tT.some((x) => x.includes('高置信')) && tT.some((x) => x.includes('已取代')) && tT.some((x) => x.includes('重要')), '条目级切分生效（5 条各自成 doc）', `共 ${tT.length} 条`);
-ok(!tT.some((x) => x.includes('低置信')), 'low 置信条目被排除');
-const sup = th.find((h) => h.title.includes('已取代'));
-const normal = th.find((h) => h.title.includes('高置信'));
-ok(!!sup && !!normal && sup.score < normal.score, '已取代条目被降权', sup && normal ? `${sup.score.toFixed(3)} vs ${normal.score.toFixed(3)}` : '缺');
-const exp = th.find((h) => h.title.includes('过期'));
-ok(!!exp && !!normal && exp.score < normal.score, '过期条目被降权', exp && normal ? `${exp.score.toFixed(3)} vs ${normal.score.toFixed(3)}` : '缺');
+const allDocs = JSON.parse(fs.readFileSync(path.join(t, 'index.json'), 'utf8')).docs
+  .filter(doc => doc.title.includes('关键词阿尔法'));
+ok(allDocs.length === 5 && new Set(allDocs.map(x => x.id)).size === 5, '5 条各自进入索引，历史证据仍保留');
+ok(!tT.some(x => x.includes('低置信')), 'low 置信条目被排除');
+const normal = th.find(h => h.title.includes('高置信'));
+ok(th.length === 2 && !tT.some(x => /已取代|过期/.test(x)), '日常检索只返回有效条目');
+const past = search(t, '查历史 关键词阿尔法', 10);
+ok(['已被取代', '已过期'].every(reason => past.some(x => x.historyOnly && x.historyReason === reason)),
+  '历史查询可以回看被取代和过期条目，均标明原因');
 const imp = th.find((h) => h.title.includes('重要'));
 ok(!!imp && !!normal && imp.score > normal.score, 'importance=5 高于 =3', imp && normal ? `${imp.score.toFixed(3)} vs ${normal.score.toFixed(3)}` : '缺');
 fs.rmSync(t, { recursive: true, force: true });
@@ -379,10 +387,16 @@ runMechanismTests({ ok, real, memRoot });   // 第 18 / 19 节已按域拆到 te
 runMoodTests({ ok, real, memRoot });        // 第 20 节：情绪系统 v2（2026-10-13，按域拆到 test-mood.mjs）
 runAssocTests({ ok, real });                // 第 21 节：联想扩散的不变量（2026-10-27，assoc.mjs 改成扩散式）
 runTranscriptTests({ ok });                  // 第 22 节：findTranscripts 多根合并（2026-10-29 接线，此前是孤儿测试）
+runLiveStoreTests({ ok });
+runSessionContextTests({ ok });
+runMemoryValidityTests({ ok });
+runTranscriptSourceTests({ ok });
+runHandoffSelectionTests({ ok });
+runIngestRecoveryTests({ ok });
 runLessonsAuditTests({ ok });                // 第 27 节：哑弹审计的键口径（2026-11-08 修 192 条假阳性）
 runHandoffThinTests({ ok });                 // 第 3g 节：handoff 空泛小结降级（2026-11-08）
 console.log('== 28. 测试样例不得写进知识页（防自污染，2026-11-08，按域拆到 test-noleak.mjs） ==');
-runNoLeakTests({ ok, repoDir });
+runNoLeakTests({ ok, repoDir, real });
 runSafeWriteTests({ ok });   // 第 29 节：并发安全写（2026-11-08，讨论区指出 sync 会静默覆盖用户手改）
 runAssembleTests({ ok });    // 第 29b 节：召回预算装配（标题在各测试文件内部打印，本文件只留调用）
 runIngestCursorTests({ ok });   // 第 30 节：摄入游标

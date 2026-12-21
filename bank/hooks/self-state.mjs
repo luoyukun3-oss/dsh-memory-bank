@@ -10,7 +10,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { slugOf } from '../core.mjs';
+import { slugOf, repoDir as repoPath, writeJson } from '../core.mjs';
+import { threadKey, sameWorkspace } from '../session-context.mjs';
+import { selectedHandoff } from '../session-bootstrap.mjs';
+import { MEM_ROOT } from '../live.mjs';
 
 /** 组装「[自身状态]」那一行（含经验对照与压缩事后补注）。读不到就返回 ''（安静）。 */
 export function readSelfState(payload) {
@@ -21,7 +24,7 @@ export function readSelfState(payload) {
     //   ② 精确匹配的文件名**漏了 `.json`** ⇒ 永远匹配不上，于是每轮都走「按 mtime 取最新」兜底，
     //      兜到旧壳 2026-10-24 那个死会话（540K/1000K/23 轮），而真实值是 250K/1049K/14 轮。
     //   ⇒ 连续几轮我拿假数字当自己的状态、还据此催用户换会话。**错误的事实比没有事实更坏**，
-    //      所以新版规则：跨 home 精确匹配优先；兜底只认「30 分钟内动过」的缓存；都没有就返回空串。
+    //   只认本线程的缓存。另一个窗口刚写过的状态不能代替当前线程。
     const homes = [
       // ⚠️ 2026-11-08 发布前修：原先把 home 目录**写死成某台机器上的绝对路径** ——
       //    换台机器就没有这个目录，且把用户名固化进了代码。改走 os.homedir()（跨用户、跨平台）。
@@ -30,36 +33,13 @@ export function readSelfState(payload) {
       path.join(process.env.APPDATA || '', '@deepseek-ai', 'dsh-desktop', 'storages', 'session_projcache', 'sessions'),
     ].filter((d) => { try { return fs.existsSync(d); } catch { return false; } });
     if (!homes.length) return '';
-    const sid = String(payload.session_id || '');
-    let target = '';
-    // —— ① 精确匹配（跨所有 home）：文件名必须带 .json
-    if (sid) {
-      const file = (sid.startsWith('session-') ? sid : 'session-' + sid) + '.json';
-      for (const d of homes) {
-        const p = path.join(d, file);
-        try { if (fs.existsSync(p)) { target = p; break; } } catch {}
-      }
-    }
-    // —— ② 兜底：只认「最近 30 分钟内写过」的缓存，死会话的残留不许再冒充当前会话
-    if (!target) {
-      const FRESH_MS = 30 * 60 * 1000;
-      let newest = 0;
-      for (const d of homes) {
-        let list = [];
-        try { list = fs.readdirSync(d); } catch { continue; }
-        for (const f of list) {
-          if (!f.endsWith('.json')) continue;
-          const p = path.join(d, f);
-          try {
-            const m = fs.statSync(p).mtimeMs;
-            if (m > newest && Date.now() - m < FRESH_MS) { newest = m; target = p; }
-          } catch {}
-        }
-      }
-    }
+    const sid = threadKey(payload.session_id);
+    if (!sid || !payload.cwd) return '';
+    const file = (sid.startsWith('session-') ? sid : 'session-' + sid) + '.json';
+    const target = homes.map(home => path.join(home, file)).find(p => fs.existsSync(p));
     if (!target) return '';
     const rows = JSON.parse(fs.readFileSync(target, 'utf8'))?.record?.rows;
-    const cwd0 = path.resolve(payload.cwd || 'E:\\2');
+    const cwd0 = path.resolve(payload.cwd);
     // —— 读数兜底（2026-12-05，主人问「为什么经常探出 0 上下文」）——————————————
     // 实测（会话 session-9ce8d54f，42 轮）：自身状态段只出现 25 次，其中 11 次是
     //   `0%（0 / 1000K）`，另有约 17 次 val 缺失 ⇒ 整段消失。同一轮的硬约束出现 41 次
@@ -76,18 +56,18 @@ export function readSelfState(payload) {
     //   会被「最后说话的那个会话」覆盖 —— 本机同时开着 3 个会话，实测缓存里躺的是别人的
     //   sid（session-87535641），于是本会话读到 0 时回退必然落空（sid 不匹配 ⇒ 返回空）。
     //   分文件后互不干扰，回退才真的回退得到。
-    const stDir = path.join(cwd0, '_dsh_memory', 'live', 'self-state');
-    const stFile = path.join(stDir, (sid || 'unknown') + '.json');
+    const stDir = path.join(MEM_ROOT, 'live', 'self-state', slugOf(cwd0));
+    const stFile = path.join(stDir, sid + '.json');
+    let prior;
+    try { prior = JSON.parse(fs.readFileSync(stFile, 'utf8')); } catch {}
+    if (!sameWorkspace(prior?.cwd, cwd0) || prior?.sid !== sid) prior = null;
     let v = rows?.contextPressure?.val;
     let stale = false;
     if (!(v && v.contextWindow && v.pressureTokens > 0)) {
-      try {
-        const last = JSON.parse(fs.readFileSync(stFile, 'utf8'));
-        if (last && last.sid === sid && last.p > 0 && last.w > 0) {
-          v = { pressureTokens: last.p, contextWindow: last.w };
-          stale = true;
-        }
-      } catch {}
+      if (prior?.p > 0 && prior.w > 0) {
+        v = { pressureTokens: prior.p, contextWindow: prior.w };
+        stale = true;
+      }
     }
     // ⚠️ `pressureTokens > 0` 这一条不能省（2026-12-05 实测漏过）：只判 `!v || !v.contextWindow`
     //   时，`{pressureTokens:0, contextWindow:1000000}` 会一路走到显示成 `0%（0 / 1000K）`
@@ -100,10 +80,12 @@ export function readSelfState(payload) {
     if (stale) s += '｜读数滞后（本轮 usage 未产生，取上一轮）';
     if (turns) s += '｜' + turns + ' 轮';
     // 缓存非零读数，供下一轮读到 0／缺失时回退（只记本会话，sid 变了自然作废）
-    if (!stale) { try { fs.mkdirSync(stDir, { recursive: true }); fs.writeFileSync(stFile, JSON.stringify({ sid, p: v.pressureTokens, w: v.contextWindow, turns, at: Date.now() })); } catch {} }
+    if (!stale) {
+      try { writeJson(stFile, { sid, cwd: cwd0, p: v.pressureTokens, w: v.contextWindow, turns, at: Date.now() }); } catch {}
+    }
     // 阈值报警（2026-10-19）：事实本身不动判断，只有越过红线才改变措辞 —— 让"需求"真的影响行为
     if (pct >= 80) s += ' ⚠️已过 80%，优先减负（先存档，少说两句）';
-    const repoDir = path.join(cwd0, '_dsh_memory', 'repos', slugOf(cwd0));
+    const repoDir = repoPath(slugOf(cwd0));
     // —— 经验对照（2026-10-19 选题 A）：阈值不是常数，而是「历史上出过事的位置」的投影。
     try {
       const pts = (JSON.parse(fs.readFileSync(path.join(repoDir, 'state', 'context-gauge.json'), 'utf8')).points) || [];
@@ -112,18 +94,11 @@ export function readSelfState(payload) {
         s += '｜经验：出事点 ' + pts.map((x) => Math.round(x / 1000) + 'K').join('/') + '（已越过 ' + past + ' 个）';
       }
     } catch {}
-    // —— 压缩后补注入（2026-10-21 用户定）：handoff 只在开场注入，压缩会把它裁掉。
-    //   判据：同一会话内 pressure 突然掉到上次的 75% 以下 ⇒ 被压缩了。状态存 live/（实测 hook 能写）。
-    try {
-      const st = path.join(cwd0, '_dsh_memory', 'live', 'handoff-state.json');
-      let last = null;
-      try { last = JSON.parse(fs.readFileSync(st, 'utf8')); } catch {}
-      if (last && last.sid === sid && last.p > 0 && v.pressureTokens < last.p * 0.75) {
-        const ho = fs.readFileSync(path.join(repoDir, 'pages', 'handoff.md'), 'utf8').split('\n').slice(0, 14).join('\n');
-        s += '\n【压缩后补·上次聊到哪】\n' + ho;
-      }
-      try { fs.writeFileSync(st, JSON.stringify({ sid, p: v.pressureTokens, t: turns, at: Date.now() })); } catch {}
-    } catch {}
+    // 压缩续接只读同线程。沿用每个线程自己的上次读数，不再共用 handoff-state.json。
+    if (!stale && prior?.p > 0 && v.pressureTokens < prior.p * 0.75) {
+      const ho = selectedHandoff(repoDir, { cwd: cwd0, sessionId: sid, resume: true });
+      if (ho) s += '\n【压缩后补·当前线程】\n' + ho;
+    }
     return s;
   } catch { return ''; }
 }

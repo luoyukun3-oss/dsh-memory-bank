@@ -12,6 +12,7 @@
 // ============================================================================
 import path from 'node:path';
 import { clip, day, fingerprint, nowIso, readJson, readText, transcriptKey, writeJson, writeText } from './core.mjs';
+import { canPromoteCandidate } from './memory-validity.mjs';
 import { INBOX_GATE, scoreCandidate } from './ingest.mjs';   // 复用现有判据，绝不另写一套
 import { LIMITS, str } from './extract-prompt.mjs';
 
@@ -51,7 +52,7 @@ export function appendToInbox(dir, candidates, { gate = INBOX_GATE, score = scor
     const line = clip(str(c.text), LIMITS.maxTextChars);
     if (!line) continue;
     // ① 复用现有置信度门（LLM 也会给出提问/指令，别信它的自我判断）
-    if (score(line) < gate) { skippedGate += 1; continue; }
+    if (!canPromoteCandidate(c.text, c.meta) || score(line) < gate) { skippedGate += 1; continue; }
     // ② 与箱内现有条目、丢弃记录、本轮已收的 三方去重（都用同一个 fingerprint 口径）
     const fpv = fingerprint(line);
     if (seen.has(fpv) || prev.includes(line.slice(0, 50))) { skippedDup += 1; continue; }
