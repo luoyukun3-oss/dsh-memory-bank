@@ -12,16 +12,15 @@
  *   ② `rel:` 边的 key 校验按**页内条目**找，烘焙组「数字输入容错」与原组构成子串级 2 命中。
  *   ⇒ 烘焙产物**只给 search() 做检索扩展**，不参与主题提取、不进 rel 目标池。
  */
-import fs from 'node:fs';
 import path from 'node:path';
-import { readText } from './core.mjs';
+import { fileRevision, readText } from './core.mjs';
 
 const synonymCache = new Map();
 
 export function loadSynonyms(dir) {
   const f = path.join(dir, 'synonyms.json');
   let mt = 0;
-  try { mt = fs.statSync(f).mtimeMs; } catch { return []; }
+  try { mt = fileRevision(f); } catch { return []; }
   const hit = synonymCache.get(dir);
   if (hit && hit.mt === mt) return hit.groups;
   let groups = [];

@@ -39,7 +39,11 @@ const dfOf = (list) => {
  */
 export function buildSearchContext(dir) {
   const idx = readJson(path.join(dir, 'index.json'), { docs: [] });
-  const base = (idx.docs || []).filter((d) => !ARCHIVED_PAGES.has(d.page));
+  return contextFromDocs(idx.docs || []);
+}
+
+export function contextFromDocs(docs) {
+  const base = docs.filter((d) => !ARCHIVED_PAGES.has(d.page));
   const plain = base.filter((d) => !META_PAGES.has(d.page));
   let meta = null;
   return {

@@ -21,7 +21,12 @@ import { currentPreferenceText } from './memory-validity.mjs';
 export function searchDetailed(dir, query, opts = {}) {
   return search(dir, query, opts.k ?? 5);
 }
-export function recall(dir, query, { k = 5, budget = 1500, minScore = 0.45, touch = false, dedupeSelf = true, wantTrace = false, withGlobal = true } = {}) {
+export function recall(dir, query, options = {}) {
+  const { k = 5 } = options;
+  return finishRecall(dir, query, search(dir, query, k * 3), options);
+}
+
+export function finishRecall(dir, query, candidates, { k = 5, budget = 1500, minScore = 0.45, touch = false, dedupeSelf = true, wantTrace = false, withGlobal = true } = {}) {
   // 2026-09-15：加 minScore 过滤 —— 宁可返回"没找到"，也别把低分噪声塞进上下文
   // 自命中过滤（2026-09-15）：journal 里存着用户的**原话**，拿提问去搜必然命中「自己」——
   // 把用户刚说的话当「记忆」还回去，零信息量还白占注入预算（实测 top 分数 41.6 全是自命中，
@@ -30,7 +35,7 @@ export function recall(dir, query, { k = 5, budget = 1500, minScore = 0.45, touc
   // `**[用户]**` 标记，这些额外 token 会把 Jaccard 稀释掉，短查询就漏过去了。
   // 只对 `kind: 'journal'` 生效，知识页条目不受影响（免得「闰年判断」这种查询把同名知识条目误杀）；
   // 长提问（>60 字，多为粘贴的整段代码/长句）用更松的阈值。
-  let hits = search(dir, query, k * 3).filter((h) => h.score >= minScore);
+  let hits = candidates.filter((h) => h.score >= minScore);
   // 2026-10-21：默认排除 journal（流水是原料、不是知识）。原先只靠 dedupeSelf 的覆盖率过滤，
   //   实测覆盖率 75% 的流水片段能漏过去并抢 top-1（「循环次数不能填小数」→ journal 1.51）。
   //   要流水（问「今天做了什么」）时传 wantTrace: true。

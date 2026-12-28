@@ -39,13 +39,13 @@ export function relCandidates(top, docs, seed) {
 
 /** ② 共现（1 跳）：行为证据——这两条实际在同一轮里被一起命中过（只同现过一次不算）。
  *  @returns {Array<{doc:object, coCount:number}>} 顺序 = top 顺序 × cooccur 表内的键顺序 */
-export function cooccurTargets(top, dir, docs) {
+export function cooccurTargets(top, dir, docs, byId = null) {
   const co = readJson(path.join(dir, 'cooccur.json'), {});
   const out = [];
   for (const h of top) {
     for (const [oid, n] of Object.entries(co[h.id] || {})) {
       if (n < 2) continue;
-      const d = docs.find((x) => x.id === oid);
+      const d = byId ? byId.get(oid) : docs.find((x) => x.id === oid);
       if (!d) continue;
       out.push({ doc: d, coCount: n });
     }

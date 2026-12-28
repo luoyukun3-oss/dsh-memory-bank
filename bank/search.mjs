@@ -9,7 +9,6 @@ import { buildSearchContext } from './search-context.mjs';   // 索引预载（2
 import { moodBoostMax } from './config-keys.mjs';
 import { appendAssociations } from './assoc.mjs';   // 联想唯一实现（2026-10-27 收拢，见该文件头）
 import { currentMoodWeight, loadMood, moodBoost } from './mood.mjs';
-import path from 'node:path';
 // —— rel 扩展按查询意图开关（2026-11-08，依据 LivingMemory `_route_weights_for_query`：纯关键词、零模型调用）——
 // 定义/概念类关掉（扩展会把"相关但不是定义"的条目带偏），关系/追溯类保留，判不出来保持现状（误关比不关贵）。
 // ⚠️ 关的时候只抹 `top` 元素的 meta.rel（它们是本次新建对象），**别传 top.map(...) 副本** —— assoc.mjs 往实参数组 push。
@@ -18,6 +17,13 @@ const REL_OFF = /^(?!.*(什么关系|关联|有关|导致|因为|之前|之后|�
  *  可省掉每次 132 ms 的「读 5.53 MB index + 重建 df」。**不传时行为与改前逐字相同**（现场读盘）
  *  —— 这是 hook 每轮调的热路径，默认路径不许变。ctx 必须来自**同一个 dir**。 */
 export function search(dir, query, k = 5, ctx = null) {
+  const plan = prepareSearch(dir, query, ctx);
+  if (!plan) return [];
+  return finishSearch(plan, k, plan.table.lookup?.(plan));
+}
+
+// 只为显式批量入口拆开分词与打分。同步入口仍可现场建表、扫描全库。
+export function prepareSearch(dir, query, ctx = null) {
   const C = ctx || buildSearchContext(dir);
   // —— 当前气氛（情绪系统 v2，2026-10-13）：只用于排序偏置，见下面的接线注释。
   const mood = loadMood(dir);
@@ -27,10 +33,11 @@ export function search(dir, query, k = 5, ctx = null) {
   const wantMeta = /别名|同义|术语表|alias/i.test(String(query || ''));
   // 归档页不进检索池（2026-09-15）、元页默认静音（见 META_PAGES 注释）—— 这两层过滤与 df
   // 现在都在 `search-context.mjs` 里按 `wantMeta` 分两套算好（2026-11-09），这里只取现成的。
-  const { docs, df, N } = wantMeta ? C.meta : C.plain;
-  if (!docs.length) return [];
+  const table = wantMeta ? C.meta : C.plain;
+  const { docs } = table;
+  if (!docs.length) return null;
   const qt = [...new Set(tokenize(query))];
-  if (!qt.length) return [];
+  if (!qt.length) return null;
   // 别名扩展（2026-09-15）：把口语扩展成术语。扩展词**只加分、不进覆盖率分母** ——
   // 否则「扩展得越多、覆盖率越低」，反而把原本命中的分数稀释掉。
   const qlow = String(query || '').toLowerCase();
@@ -45,29 +52,11 @@ export function search(dir, query, k = 5, ctx = null) {
     if (g.some((w) => w && qlow.includes(w))) for (const w of g) extAll.push(...tokenize(w));
   }
   const ext = [...new Set(extAll)].filter((t) => !qt.includes(t));
-  // —— 事件意图识别（2026-11-02 新增）——
-  // 为什么：`events.md` 走时间衰减（0.995/小时，7 天压到 ×0.63、30 天 ×0.37），
-  // 而 lessons / faults 是常青页**不衰减**。可「最近装了什么」恰恰要找**最近的**事件，
-  // 方向完全反了 —— 实测改前 events.md 连 top-10 都进不去（112 条里 32 条相关）。
-  // 判据：**只认明确的事件叙事句式**（"…了什么" / "什么时候<动词>"）。
-  // 不用「最近 / 上次 / 昨天」这类纯时间词 —— 否则「成考什么时候报名」会被误判
-  // （它问的是待办里的未来日期，不是过去发生的事）。
-  const wantEvents = /了什么|什么时候(做|弄|搞|装|改|写|跑|发|卸|换)/.test(String(query || ''));
-  // 「变更台账」查询（2026-11-02）：问的是**装/改/删/换过什么**，答案一定在事件页，
-  // 不在知识页。用它来决定要不要给知识页降权 —— 比"一律降权"精准：
-  //   「最近装了什么插件」✅ 命中 → 知识页 ×0.5 → events.md 升到第 1
-  //   「上次踩了什么坑」  ✗ 不中 → 不动 → lessons.md 仍是第 1（问经验，知识页本来就对）
-  const wantsChangeLog = /(装|改|删|换|配|升级|卸载|安装)了什么/.test(String(query || ''));
-  const idfOf = (t) => Math.log(1 + N / (df.get(t) || 1));
-  const access = loadAccess(dir);
-  const now = Date.now();
-  // 双时态（2026-11-08）：查询里有没有「问过去」的词 —— 有就放开口封条目（见下方 supersededBy 处）。
-  //   ⚠️ 词表**刻意收窄**到「明确问历史值」：他原话是「只有问到以前、之前、当时才放开」。
-  //   去掉过「改成什么」「上次」「不再」—— 「上次改权限改成什么了」问的是**当前值**不是历史值，
-  //   放进去会让旧条在不该浮现时浮现（实测语义不成立，虽未造成测试回归）。
-  const askingPast = /以前|之前|当时|原来|曾经|早先|原先|过去|那时候|旧版|早年|原本|从前|查历史|历史记录|历史版本|追溯/.test(String(query || ''));
-  const scored = [];
-  for (const d of docs) {
+  return { dir, query, table, qt, ext, qlow, wantMeta, mood, moodLevel };
+}
+
+function* scanTerms({ docs, df, N }, qt, ext, idfOf) {
+  for (const [pos, d] of docs.entries()) {
     const tf = new Map();
     for (const t of d.tokens || []) tf.set(t, (tf.get(t) || 0) + 1);
     let score = 0;
@@ -92,6 +81,38 @@ export function search(dir, query, k = 5, ctx = null) {
     // 2026-09-15 修复：只被一个"烂大街"的词命中 → 噪声（例如搜「Python 解释器 找不到库」
     // 时，仅含 python 的普通对话会挤进结果）。要求：命中 ≥2 个查询词，或命中一个罕见词。
     if (covered < 2 && !hasRare && !extHit) continue;   // 别名扩展命中也算有效线索（同义救援）
+    yield [pos, score, covered];
+  }
+}
+
+// 不管候选来自哪里，权限、时效、排序及联想只在此处判定。行号保持原顺序。
+export function finishSearch(plan, k, candidates) {
+  const { dir, query, table, qt, ext, qlow, mood, moodLevel } = plan;
+  const { docs, df, N } = table;
+  // —— 事件意图识别（2026-11-02 新增）——
+  // 为什么：`events.md` 走时间衰减（0.995/小时，7 天压到 ×0.63、30 天 ×0.37），
+  // 而 lessons / faults 是常青页**不衰减**。可「最近装了什么」恰恰要找**最近的**事件，
+  // 方向完全反了 —— 实测改前 events.md 连 top-10 都进不去（112 条里 32 条相关）。
+  // 判据：**只认明确的事件叙事句式**（"…了什么" / "什么时候<动词>"）。
+  // 不用「最近 / 上次 / 昨天」这类纯时间词 —— 否则「成考什么时候报名」会被误判
+  // （它问的是待办里的未来日期，不是过去发生的事）。
+  const wantEvents = /了什么|什么时候(做|弄|搞|装|改|写|跑|发|卸|换)/.test(String(query || ''));
+  // 「变更台账」查询（2026-11-02）：问的是**装/改/删/换过什么**，答案一定在事件页，
+  // 不在知识页。用它来决定要不要给知识页降权 —— 比"一律降权"精准：
+  //   「最近装了什么插件」✅ 命中 → 知识页 ×0.5 → events.md 升到第 1
+  //   「上次踩了什么坑」  ✗ 不中 → 不动 → lessons.md 仍是第 1（问经验，知识页本来就对）
+  const wantsChangeLog = /(装|改|删|换|配|升级|卸载|安装)了什么/.test(String(query || ''));
+  const idfOf = (t) => Math.log(1 + N / (df.get(t) || 1));
+  const access = loadAccess(dir);
+  const now = Date.now();
+  // 双时态（2026-11-08）：查询里有没有「问过去」的词 —— 有就放开口封条目（见下方 supersededBy 处）。
+  //   ⚠️ 词表**刻意收窄**到「明确问历史值」：他原话是「只有问到以前、之前、当时才放开」。
+  //   去掉过「改成什么」「上次」「不再」—— 「上次改权限改成什么了」问的是**当前值**不是历史值，
+  //   放进去会让旧条在不该浮现时浮现（实测语义不成立，虽未造成测试回归）。
+  const askingPast = /以前|之前|当时|原来|曾经|早先|原先|过去|那时候|旧版|早年|原本|从前|查历史|历史记录|历史版本|追溯/.test(String(query || ''));
+  const scored = [];
+  for (const [pos, score, covered] of candidates ?? scanTerms(table, qt, ext, idfOf)) {
+    const d = docs[pos];
     const norm = score / Math.sqrt((d.tokens || []).length || 1);
     // 覆盖率：只用**查询原词**。2026-09-15 曾试过"纯扩展命中时用扩展覆盖率兜底"，
     // 结果收益不足（0.10 → 0.27，仍够不到 0.45）却带来明确副作用 ——
@@ -138,7 +159,7 @@ export function search(dir, query, k = 5, ctx = null) {
     // 明确查历史时才展示已失效的记录，保留原文、标明状态，不让固定标记延长授权。
     const m = d.meta || {};
     if (m.confidence === 'low') continue;
-    const reason = memoryStatus(d, now);
+    const reason = table.status ? table.status(d, now) : memoryStatus(d, now);
     if (reason && !askingPast) continue;
     if (m.supersededBy) s *= 1.25;
     const pinned = m.pin === true;
@@ -216,7 +237,7 @@ export function search(dir, query, k = 5, ctx = null) {
   //    改 assoc.mjs 不生效（真正在跑的是这一份）。现在只保留一行调用，唯一实现在 assoc.mjs。
   //    行为变化：三类各 2 个名额 → 一个池按「边权 + 跳数」取前 5，并新增 1 条 2 跳。
   if (REL_OFF.test(qlow)) for (const h of top) h.meta = { ...h.meta, rel: [] };   // 关 rel 边（判据见文件头 REL_OFF）
-  appendAssociations(top, docs, dir, query, idfOf);
+  appendAssociations(top, docs, dir, query, idfOf, table.activeView);
   return top;
 }
 /**

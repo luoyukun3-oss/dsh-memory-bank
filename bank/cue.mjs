@@ -27,14 +27,15 @@
 //   所以 output 模式（PostToolUse）**只认 cue 级**（人工显式标注过的），prompt 模式才放开三档。
 //   ⇒ 代价：库里没有 `cue:` 标注时 output 模式是哑的（这是**有意**的空转，不是坏了）。
 //
-// ⚠️ 缓存：hook 每轮要跑，不能每次解析 4 MB 的 index.json（实测约 60~100 ms）。
-//   故把「词 → 条目摘要」预生成成小文件 `cue.json`，带 `srcMtime` 过期判据。
+// 词表缓存校验索引版本、构建时间、上海日期与最近的精确到期时刻。
+//   保留 srcMtime 兼容旧入口。
 //   在只读沙箱的 hook 里写盘会 EPERM ⇒ **静默降级为内存重建**（正确但慢），
 //   由有写权限的进程（cli / ingest）顺手把它落盘，下次 hook 就快了。
 // ============================================================================
 import fs from 'node:fs';
+import { cueFrequencies } from './cue-frequency.mjs';
 import path from 'node:path';
-import { ARCHIVED_PAGES, META_PAGES, day, readJson, writeJson } from './core.mjs';
+import { ARCHIVED_PAGES, META_PAGES, day, fileRevision, parseMeta, readJson, writeJson } from './core.mjs';
 import { memoryStatus } from './memory-validity.mjs';
 import { CUE_DF_MAX, CUE_DF_MAX_OUTPUT, CUE_MAX_HITS, CUE_MAX_LEN, CUE_MAX_LEN_CUE, CUE_MIN_LEN } from './config-keys.mjs';
 // 2026-10-26：**打分与渲染搬去 cue-render.mjs**（本文件实测 279 / 预算 240，按域拆而不是压注释）。
@@ -69,8 +70,7 @@ export function cueWordOk(w, { allowSpace = false, maxLen = CUE_MAX_LEN } = {}) 
 
 /**
  * 由 docs 建「词 → 条目」表（**纯函数**，便于单测；不读盘、不写盘）。
- * df 用**索引里的 tokens**（中文是 bigram，2 字词正好一个 token）⇒ O(词数 × 条数) 次 Set 查找，
- * 毫秒级；>2 字的英文/长词才退化成子串扫描（这类词数量少）。
+ * 短词直接按分词计数。长词按双字符前缀分桶，同一条文档中重复出现也只计一次。
  */
 export function buildCueTable(docs, now = Date.now()) {
   // ⚠️ 2026-10-23 开了一个口子：**`memo.md` 允许进 cue 表**（其它 META_PAGES 照旧排除）。
@@ -82,14 +82,7 @@ export function buildCueTable(docs, now = Date.now()) {
     && !ARCHIVED_PAGES.has(d.page) && (!META_PAGES.has(d.page) || d.page === 'memo.md')
     && d.page !== 'inbox.md'
     && d.meta?.confidence !== 'low' && !memoryStatus(d, now));
-  const tokenSets = usable.map((d) => new Set(d.tokens || []));
-  const texts = usable.map((d) => ((d.title || '') + '\n' + (d.text || '')).toLowerCase());
-  const df = (w) => {
-    const lw = String(w).toLowerCase();
-    return lw.length <= 2
-      ? tokenSets.reduce((n, s) => n + (s.has(lw) ? 1 : 0), 0)
-      : texts.reduce((n, t) => n + (t.includes(lw) ? 1 : 0), 0);
-  };
+  const df = cueFrequencies(usable);
   const words = new Map();
   const entries = {};
   const add = (w, d, level) => {
@@ -142,15 +135,32 @@ export function buildCueTable(docs, now = Date.now()) {
 }
 
 /** 索引变化、跨日或旧缓存缺少日期时重建。写盘失败时只用内存结果。 */
-export function loadCueTable(dir, docs, { rebuild = false, now = Date.now() } = {}) {
+export function loadCueTable(dir, docs, { rebuild = false, now = Date.now(), expectedRevision } = {}) {
   const idxFile = path.join(dir, 'index.json');
-  let mt = 0;
-  try { mt = fs.statSync(idxFile).mtimeMs; } catch { /* 没索引就当 0 */ }
+  let revision;
+  try { revision = fileRevision(idxFile); } catch { /* 没有索引时不复用旧缓存 */ }
+  if (expectedRevision && revision !== expectedRevision) throw Error('索引已变化，放弃旧词表');
   const cached = rebuild ? null : readJson(path.join(dir, CACHE_FILE), null);
-  if (cached && mt && cached.srcMtime === mt && cached.words && cached.asOf === day(now)) return cached;
-  const source = docs?.length ? docs : (readJson(idxFile, { docs: [] }).docs || []);
-  const table = { ...buildCueTable(source, now), srcMtime: mt };
-  try { writeJson(path.join(dir, CACHE_FILE), table); } catch { /* hook 只读沙箱：静默 */ }
+  if (revision && cached?.format === 2 && cached.revision === revision && cached.words && cached.asOf === day(now)
+      && cached.builtAt <= now && (!cached.until || now < cached.until)) return cached;
+  const source = docs?.length ? docs : readJson(idxFile, null)?.docs;
+  if (!Array.isArray(source)) return buildCueTable([], now);
+  // 日期型过期由 asOf 负责。带具体时分秒的授权还必须在当天按时失效。
+  let until = null;
+  for (const d of source) {
+    const date = d?.meta?.expires ??
+      (String(d?.text || '').includes('<!--') ? parseMeta(d.text).meta.expires : null);
+    if (!date || /^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const at = Date.parse(date);
+    if (at > now && (until === null || at < until)) until = at;
+  }
+  const table = { ...buildCueTable(source, now), format: 2, revision, builtAt: now, until };
+  try {
+    if (revision && fileRevision(idxFile) === revision) {
+      table.srcMtime = fs.statSync(idxFile).mtimeMs;
+      writeJson(path.join(dir, CACHE_FILE), table);
+    }
+  } catch { /* 只读环境仅使用内存结果 */ }
   return table;
 }
 

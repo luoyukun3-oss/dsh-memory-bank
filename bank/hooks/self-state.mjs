@@ -16,7 +16,7 @@ import { selectedHandoff } from '../session-bootstrap.mjs';
 import { MEM_ROOT } from '../live.mjs';
 
 /** 组装「[自身状态]」那一行（含经验对照与压缩事后补注）。读不到就返回 ''（安静）。 */
-export function readSelfState(payload) {
+export function readSelfState(payload, defer = fn => fn()) {
   try {
     // ⚠️ 2026-10-26 修两个叠加的 bug（用户当场点破「上下文 540 是上个会话，已经死了」）：
     //   ① 路径写死**旧壳** home（%APPDATA%\dsh-desktop\harness）—— 新壳跑在 ~/.dsh，
@@ -81,7 +81,8 @@ export function readSelfState(payload) {
     if (turns) s += '｜' + turns + ' 轮';
     // 缓存非零读数，供下一轮读到 0／缺失时回退（只记本会话，sid 变了自然作废）
     if (!stale) {
-      try { writeJson(stFile, { sid, cwd: cwd0, p: v.pressureTokens, w: v.contextWindow, turns, at: Date.now() }); } catch {}
+      const state = { sid, cwd: cwd0, p: v.pressureTokens, w: v.contextWindow, turns, at: Date.now() };
+      defer(() => { try { writeJson(stFile, state); } catch {} });
     }
     // 阈值报警（2026-10-19）：事实本身不动判断，只有越过红线才改变措辞 —— 让"需求"真的影响行为
     if (pct >= 80) s += ' ⚠️已过 80%，优先减负（先存档，少说两句）';

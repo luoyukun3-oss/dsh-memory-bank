@@ -125,7 +125,12 @@ export function parseMeta(text) {
           if (Number.isFinite(n) && n >= 1 && n <= 5) meta.importance = Math.round(n);
         } else if (key === 'source') { if (META_SOURCES.has(val)) meta.source = val; }
         else if (key === 'confidence') { if (META_CONFS.has(val)) meta.confidence = val; }
-        else if (key === 'expires') { if (/^\d{4}-\d{2}-\d{2}$/.test(val)) meta.expires = val; }
+        else if (key === 'expires') {
+          // 纯日期仍按上海自然日。精确时间必须有时区，避免在不同主机上解释成不同时刻。
+          const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(val);
+          const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(val);
+          if (dateOnly || (instant && Number.isFinite(Date.parse(val)))) meta.expires = val;
+        }
         else if (key === 'supersededBy') { meta.supersededBy = val; }
         else if (key === 'status' && /^(revoked|superseded|expired|temporary)$/.test(val)) meta.status = val;
         else if (key === 'scope' && /^(once|session|task|temporary)$/.test(val)) meta.scope = val;
@@ -216,10 +221,16 @@ export const isNoIndexPage = (page) => NO_INDEX_PAGES.has(page)
 
 export const aliasCache = new Map();
 
+// 秒级时间戳相同的替换也必须失效。索引与词表统一使用纳秒时间和文件标识。
+export function fileRevision(file) {
+  const { dev, ino, size, mtimeNs, ctimeNs } = fs.statSync(file, { bigint: true });
+  return [dev, ino, size, mtimeNs, ctimeNs].join('/');
+}
+
 export function loadAliases(dir) {
   const f = path.join(dir, 'pages', 'aliases.md');
   let mt = 0;
-  try { mt = fs.statSync(f).mtimeMs; } catch { return []; }
+  try { mt = fileRevision(f); } catch { return []; }
   const hit = aliasCache.get(dir);
   if (hit && hit.mt === mt) return hit.groups;
   const groups = [];
@@ -282,7 +293,13 @@ export function ensureRepo(slug, cwd) {
   if (!slug || /[\\/:]/.test(slug) || slug === '.' || slug === '..') throw Error('仓库标识无效');
   const dir = repoDir(slug);
   const meta = path.join(dir, 'bank.json');
-  fs.mkdirSync(dir, { recursive: true });
+  // 只读 hook 即使对已有目录调用递归 mkdir 也会被拒。只为实际缺失的目录申请写入。
+  const ensureDir = target => {
+    const stat = fs.statSync(target, { throwIfNoEntry: false });
+    if (!stat) fs.mkdirSync(target, { recursive: true });
+    else if (!stat.isDirectory()) throw Error('仓库目录无效');
+  };
+  ensureDir(dir);
   if (!fs.existsSync(meta)) {
     writeJson(meta, { slug, cwd: cwd || null, createdAt: nowIso(), sessions: {}, lastIngestAt: null, lastReflectAt: null, version: 1 });
   } else if (cwd) {
@@ -290,7 +307,7 @@ export function ensureRepo(slug, cwd) {
     if (m.cwd && !sameWorkspace(m.cwd, cwd)) throw Error('仓库目录已归属于其他工作区');
     if (!m.cwd && slug !== GLOBAL_SLUG) writeJson(meta, { ...m, cwd });
   }
-  for (const sub of ['pages', 'journal', 'reflections']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  for (const sub of ['pages', 'journal', 'reflections']) ensureDir(path.join(dir, sub));
   if (!fs.existsSync(path.join(dir, 'index.json'))) writeJson(path.join(dir, 'index.json'), { docs: [], updatedAt: nowIso() });
   return dir;
 }

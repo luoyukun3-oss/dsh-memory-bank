@@ -32,20 +32,7 @@ for (const f of fs.readdirSync(pagesDir)) {
 console.error(`# 已重建 ${rebuilt} 个知识页索引`);
 
 // [口语提问, 期望落在哪一页（null = 库里确实没这条知识，不做断言）]
-const CASES = [
-  ['电脑变慢 界面发钝 风扇一直响', 'faults.md'],
-  ['怎么委婉地推掉老师的邀约', null],
-  ['循环次数不能填小数', 'lessons.md'],
-  ['为什么老是弹窗问我要不要允许', null],
-  ['业界怎么做长期记忆 调研结论', 'lessons.md'],
-  ['上次改权限改成什么了', 'decisions.md'],
-  ['我学 Python 学到哪了', null],
-  ['成考什么时候报名', 'todos.md'],
-  ['摸鱼模式怎么开', null],
-  ['网页按钮点了没反应', 'faults.md'],
-  ['子代理交付要验位置不只是有没有', 'lessons.md'],
-  ['别名表里有哪些组', 'aliases.md'],   // 显式问字典 ⇒ 召回别名表是**对的**
-];
+import { CASES } from './eval-cases.mjs';
 
 const short = (p) => String(p).split(/[\\/]/).pop();
 const NOISE = new Set(['aliases.md', 'inbox.md']);

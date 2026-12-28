@@ -177,7 +177,10 @@ export function findDreamPairs(dir, opts = {}) {
   const shown = freshList || (cfg.near ? kept : farList);
   // —— 事件 × 事件（2026-10-27 用户要求「事件联想也进每日联想」）——
   // 判据一样（共享稀有实体），但数据源是 memory.db、失败面也不同 ⇒ 走独立域，这里只接结果。
-  const ev = findEventPairs(dir, { limit: cfg.eventLimit ?? 5 });
+  // 离线知识页统计不打开 SQLite，避免 openDb 创建文件或初始化表。
+  const ev = cfg.includeEvents === false
+    ? { total: 0, rareEntities: 0, candidates: [] }
+    : findEventPairs(dir, { limit: cfg.eventLimit ?? 5 });
   return {
     total: docs.length, rareWords: inv.size, discarded: killed.size,
     eventTotal: ev.total, eventRare: ev.rareEntities, eventCandidates: ev.candidates, eventErr: ev.reason || null,

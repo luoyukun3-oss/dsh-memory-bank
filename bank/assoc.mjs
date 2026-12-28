@@ -44,12 +44,13 @@ const HOP2_MAX = 1;     // 2 跳最多几条（2 跳本来就容易飞，边没�
 const ZERO_KEEP = 2;    // 全零相关时最多留几条 —— 不硬凑满 TOTAL，宁可少给也不塞噪声
 
 /** 就地把联想条目追加到 `top` 末尾（联想不参与排序，只接在后面）。 */
-export function appendAssociations(top, docs, dir, query = '', idfOf = null) {
+export function appendAssociations(top, docs, dir, query = '', idfOf = null, activeView = null) {
   const active = top.filter(h => !h.historyOnly);
   if (!active.length) return;
   // 先过滤再找邻居，避免失效条目挡住同名有效目标，或作为中间节点连到第二跳。
   const now = Date.now();
-  docs = docs.filter(d => d.page !== 'inbox.md' && d.meta?.confidence !== 'low' && !memoryStatus(d, now));
+  const view = activeView?.(now);
+  docs = view?.docs ?? docs.filter(d => d.page !== 'inbox.md' && d.meta?.confidence !== 'low' && !memoryStatus(d, now));
   const seed = new Set(top.map((h) => h.id));
   const pool = new Map();   // id -> { doc, score, via, extra }
   // 联想分数 = 边的类型分 + REL_W × 与 query 的相关度（相关度打分见 assoc-rel.mjs，2026-10-29 按域拆出）。
@@ -78,7 +79,7 @@ export function appendAssociations(top, docs, dir, query = '', idfOf = null) {
   }
 
   // —— ② 共现（1 跳）——行为证据：这两条实际在同一轮里被一起命中过
-  for (const c of cooccurTargets(active, dir, docs)) offer(c.doc, W.cooccur, 'cooccur', { coCount: c.coCount });
+  for (const c of cooccurTargets(active, dir, docs, view?.byId)) offer(c.doc, W.cooccur, 'cooccur', { coCount: c.coCount });
 
   // —— ③ 同标签（1 跳）——静态主题，最弱的一档，但不怕共现数据冷启动
   for (const c of tagTargets(active, docs)) offer(c.doc, W.tag, 'tag', { sharedTags: c.sharedTags });
